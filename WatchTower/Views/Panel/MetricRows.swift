@@ -75,7 +75,7 @@ struct ProcessRowView: View {
                 .foregroundStyle(palette.primaryText)
                 .lineLimit(1)
             Spacer()
-            Text(showsCPU ? String(format: "%.1f%%", process.cpuPercent) : ByteFormat.memory(process.memoryBytes))
+            Text(showsCPU ? (process.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "--") : ByteFormat.memory(process.memoryBytes))
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(palette.primaryText)
                 .monospacedDigit()
@@ -111,6 +111,7 @@ struct CardSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             content
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(palette.card)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

@@ -22,6 +22,8 @@ struct TabBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help(tab.title)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selection == tab ? .isSelected : [])
             }
         }
         .padding(.horizontal, 10)

@@ -1,10 +1,40 @@
 import AppKit
 import SwiftUI
+import Combine
+import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    let metrics = MetricsStore()
+    let router = MainWindowRouter()
+    lazy var settings = SettingsStore()
+    private var refreshObserver: AnyCancellable?
+    private var alertObserver: AnyCancellable?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        alertObserver = settings.connectAlerts(to: metrics)
+        Task { await settings.refreshNotificationStatus() }
+        refreshObserver = settings.$refreshInterval.removeDuplicates().sink { [weak self] interval in
+            self?.metrics.start(interval: interval.rawValue)
+        }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        alertObserver = nil
+        refreshObserver = nil
+        metrics.shutdown()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await settings.refreshNotificationStatus() }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner]
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -19,62 +49,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct WatchTowerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var metrics = MetricsStore()
-    @StateObject private var settings = SettingsStore()
 
     var body: some Scene {
-        WindowGroup("瞭望塔", id: "main") {
-            MainWindowView()
-                .environmentObject(metrics)
-                .environmentObject(settings)
+        WindowGroup("瞭望塔", id: "main", for: String.self) { value in
+            MainWindowView(router: appDelegate.router, initialValue: value.wrappedValue)
+                .environmentObject(appDelegate.metrics)
+                .environmentObject(appDelegate.settings)
         }
         .defaultSize(width: 960, height: 680)
 
         MenuBarExtra {
-            MenuBarPanelView()
-                .environmentObject(metrics)
-                .environmentObject(settings)
+            MenuBarPanelView(router: appDelegate.router)
+                .environmentObject(appDelegate.metrics)
+                .environmentObject(appDelegate.settings)
         } label: {
-            menuBarLabel
+            MenuBarLabel(settings: appDelegate.settings, metrics: appDelegate.metrics)
         }
         .menuBarExtraStyle(.window)
 
         Window("设置", id: "settings") {
             SettingsView()
-                .environmentObject(settings)
+                .environmentObject(appDelegate.settings)
         }
         .windowResizability(.contentSize)
 
         Settings {
             SettingsView()
-                .environmentObject(settings)
+                .environmentObject(appDelegate.settings)
         }
     }
+}
 
-    @ViewBuilder
-    private var menuBarLabel: some View {
+private struct MenuBarLabel: View {
+    @ObservedObject var settings: SettingsStore
+    let metrics: MetricsStore
+
+    var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "binoculars.fill")
-            switch settings.menuBarDisplay {
-            case .icon:
-                EmptyView()
-            case .cpu:
-                Text(ByteFormat.percent(metrics.snapshot.cpu.totalPercent))
-                    .monospacedDigit()
-            case .memory:
-                Text(ByteFormat.percent(metrics.snapshot.memory.usedPercent))
-                    .monospacedDigit()
+            if settings.menuBarDisplay != .icon {
+                MenuBarValue(metrics: metrics, mode: settings.menuBarDisplay)
             }
         }
-        .onAppear {
-            settings.applyAppearance()
-            metrics.start(interval: settings.refreshInterval.rawValue)
-        }
-        .onChange(of: settings.refreshInterval) { _, newValue in
-            metrics.updateInterval(newValue.rawValue)
-        }
-        .onChange(of: settings.themeMode) { _, _ in
-            settings.applyAppearance()
-        }
+    }
+}
+
+private struct MenuBarValue: View {
+    @ObservedObject var metrics: MetricsStore
+    let mode: MenuBarDisplayMode
+
+    var body: some View {
+        let snapshot = metrics.snapshot
+        Text(mode.label(for: snapshot))
+            .monospacedDigit()
     }
 }

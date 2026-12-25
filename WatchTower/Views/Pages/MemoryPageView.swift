@@ -10,16 +10,20 @@ struct MemoryPageView: View {
     var body: some View {
         VStack(spacing: compact ? 12 : 16) {
             HStack(spacing: compact ? 28 : 48) {
-                RingGaugeView(
-                    percent: snapshot.pressurePercent,
-                    title: compact ? "PRESSURE" : "压力",
-                    colors: [palette.accent, palette.accent.opacity(0.75)],
-                    size: compact ? 118 : 148
-                )
+                VStack(spacing: 6) {
+                    Text(snapshot.pressure?.title ?? "未知")
+                        .font(.system(size: compact ? 23 : 30, weight: .semibold))
+                        .foregroundStyle(pressureColor)
+                    Text("内存压力")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.secondaryText)
+                }
+                .frame(width: compact ? 118 : 148)
                 RingGaugeView(
                     percent: snapshot.usedPercent,
                     title: "内存",
                     colors: [palette.compressedMemory, palette.wiredMemory, palette.accent],
+                    placeholder: snapshot.pagingState == .collecting ? "采集中" : "不可用",
                     size: compact ? 118 : 148
                 )
             }
@@ -41,15 +45,15 @@ struct MemoryPageView: View {
                     ProcessRowView(process: process)
                 }
                 if snapshot.topProcesses.isEmpty {
-                    Text("暂无进程数据")
+                    Text(snapshot.processState.emptyRankingLabel)
                         .font(.system(size: 12))
                         .foregroundStyle(palette.secondaryText)
                 }
             }
 
             CardSection {
-                KeyValueRow(title: "写入分页", value: ByteFormat.compactRate(snapshot.pageOutBytesPerSecond))
-                KeyValueRow(title: "读取分页", value: ByteFormat.compactRate(snapshot.pageInBytesPerSecond))
+                KeyValueRow(title: "写入分页", value: ByteFormat.rate(snapshot.pageOutBytesPerSecond, state: snapshot.pagingState))
+                KeyValueRow(title: "读取分页", value: ByteFormat.rate(snapshot.pageInBytesPerSecond, state: snapshot.pagingState))
             }
 
             CardSection {
@@ -67,6 +71,15 @@ struct MemoryPageView: View {
         }
     }
 
+    private var pressureColor: Color {
+        switch snapshot.pressure {
+        case .normal: return palette.success
+        case .warning: return palette.warning
+        case .critical: return .red
+        case nil: return palette.secondaryText
+        }
+    }
+
     private var swapProgress: Double {
         guard let used = snapshot.swapUsedBytes, let total = snapshot.swapTotalBytes, total > 0 else { return 0 }
         return Double(used) / Double(total)
@@ -77,6 +90,6 @@ struct MemoryPageView: View {
         if total == 0 {
             return "未使用交换"
         }
-        return "第 \(ByteFormat.gigabytes(used))，共 \(ByteFormat.gigabytes(total))"
+        return "\(ByteFormat.gigabytes(used))，共 \(ByteFormat.gigabytes(total))"
     }
 }

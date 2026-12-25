@@ -49,6 +49,16 @@ enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
     }
 }
 
+extension MenuBarDisplayMode {
+    func label(for snapshot: MetricsSnapshot) -> String {
+        switch self {
+        case .icon: return ""
+        case .cpu: return ByteFormat.percent(snapshot.cpu.totalPercent)
+        case .memory: return ByteFormat.percent(snapshot.memory.usedPercent)
+        }
+    }
+}
+
 enum RefreshInterval: Double, CaseIterable, Identifiable {
     case oneSecond = 1
     case twoSeconds = 2

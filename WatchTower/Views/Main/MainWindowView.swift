@@ -8,11 +8,16 @@ struct MainWindowView: View {
 
     private var palette: ThemePalette { ThemePalette.resolve(colorScheme) }
 
-    @State private var tab: MetricTab = .memory
+    @StateObject private var navigation: WindowNavigation
+    private var tab: MetricTab { navigation.tab }
+
+    init(router: MainWindowRouter, initialValue: String? = nil) {
+        _navigation = StateObject(wrappedValue: WindowNavigation(router: router, initialValue: initialValue))
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(MetricTab.allCases, selection: $tab) { item in
+            List(MetricTab.allCases, selection: $navigation.tab) { item in
                 Label(item.title, systemImage: item.symbol)
                     .tag(item)
             }
@@ -21,11 +26,26 @@ struct MainWindowView: View {
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    HistoryChartView(tab: tab, timeline: metrics.history.timeline(for: tab),
+                                     incidents: metrics.incidents.events(for: tab))
+                    HStack {
+                        Label("实时监控", systemImage: "waveform.path.ecg")
+                            .font(.headline)
+                        Spacer()
+                        if let date = metrics.history.lastDate {
+                            Text(date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.secondaryText)
+                        }
+                    }
                     MetricPageSwitcher(tab: tab, snapshot: metrics.snapshot, compact: false)
-                    historySection
                 }
                 .padding(20)
             }
+            // A menu request should reveal the chart even if this window was
+            // scrolled down to the live process list for the same metric.
+            .id(tab)
+            .id(navigation.route)
             .background(palette.background)
             .navigationTitle(tab.title)
             .themeAware()
@@ -43,33 +63,6 @@ struct MainWindowView: View {
         .frame(minWidth: 860, minHeight: 620)
         .preferredColorScheme(settings.themeMode.colorScheme)
         .themeAware()
-        .onAppear {
-            settings.applyAppearance()
-            metrics.start(interval: settings.refreshInterval.rawValue)
-            metrics.setConsumerVisible(true)
-        }
-        .onDisappear {
-            metrics.setConsumerVisible(false)
-        }
-    }
-
-    @ViewBuilder
-    private var historySection: some View {
-        switch tab {
-        case .cpu:
-            HistoryChartView(title: "CPU 历史", points: metrics.cpuHistory, tint: palette.success)
-        case .memory:
-            HistoryChartView(title: "内存历史", points: metrics.memoryHistory, tint: palette.accent)
-        case .network:
-            HistoryChartView(title: "网络吞吐历史", points: metrics.networkHistory, tint: palette.wiredMemory) { value in
-                ByteFormat.rate(value)
-            }
-        case .disk:
-            HistoryChartView(title: "磁盘吞吐历史", points: metrics.diskHistory, tint: palette.warning) { value in
-                ByteFormat.rate(value)
-            }
-        case .gpu:
-            HistoryChartView(title: "GPU 历史", points: metrics.gpuHistory, tint: palette.warning)
-        }
+        .background(MetricWindowObserver(store: metrics, tab: tab, compact: false, navigation: navigation))
     }
 }

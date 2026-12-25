@@ -35,7 +35,7 @@ struct ProcessMetric: Identifiable, Hashable {
     let id: String
     let name: String
     let memoryBytes: UInt64
-    let cpuPercent: Double
+    let cpuPercent: Double?
     let icon: NSImage?
 
     func hash(into hasher: inout Hasher) {
@@ -52,8 +52,8 @@ struct ProcessMetric: Identifiable, Hashable {
 struct NetworkInterfaceMetric: Identifiable, Hashable {
     var id: String { name }
     let name: String
-    let downloadBytesPerSecond: Double
-    let uploadBytesPerSecond: Double
+    let downloadBytesPerSecond: Double?
+    let uploadBytesPerSecond: Double?
     let downloadTotal: UInt64
     let uploadTotal: UInt64
 }
@@ -70,7 +70,9 @@ struct DiskVolumeMetric: Identifiable, Hashable {
 }
 
 struct MemorySnapshot {
-    var pressurePercent: Double?
+    var processState: SampleState = .unavailable
+    var pressure: MemoryPressure?
+    var pagingState: SampleState = .unavailable
     var usedPercent: Double?
     var appBytes: UInt64?
     var wiredBytes: UInt64?
@@ -85,15 +87,17 @@ struct MemorySnapshot {
 }
 
 struct CPUSnapshot {
+    var state: SampleState = .unavailable
+    var processState: SampleState = .unavailable
     var totalPercent: Double?
-    var corePercents: [Double] = []
+    var corePercents: [Double?] = []
     var loadAverage: (Double, Double, Double)?
-    var temperatureCelsius: Double?
-    var thermalState: ProcessInfo.ThermalState = .nominal
+    var thermalState: ProcessInfo.ThermalState?
     var topProcesses: [ProcessMetric] = []
 }
 
 struct NetworkSnapshot {
+    var state: SampleState = .unavailable
     var downloadBytesPerSecond: Double?
     var uploadBytesPerSecond: Double?
     var downloadTotal: UInt64?
@@ -102,12 +106,14 @@ struct NetworkSnapshot {
 }
 
 struct DiskSnapshot {
+    var state: SampleState = .unavailable
     var readBytesPerSecond: Double?
     var writeBytesPerSecond: Double?
     var volumes: [DiskVolumeMetric] = []
 }
 
 struct GPUSnapshot {
+    var collecting = false
     var name: String?
     var utilizationPercent: Double?
     var rendererPercent: Double?
@@ -118,17 +124,23 @@ struct GPUSnapshot {
 
 struct MetricsSnapshot {
     var timestamp: Date = Date()
+    var sampleUptime: TimeInterval?
+    var startsNewSeries = false
     var memory = MemorySnapshot()
     var cpu = CPUSnapshot()
     var network = NetworkSnapshot()
     var disk = DiskSnapshot()
     var gpu = GPUSnapshot()
 
-    static let empty = MetricsSnapshot()
-}
-
-struct HistoryPoint: Identifiable {
-    let id = UUID()
-    let date: Date
-    let value: Double
+    static let empty: MetricsSnapshot = {
+        var result = MetricsSnapshot()
+        result.cpu.state = .collecting
+        result.cpu.processState = .collecting
+        result.memory.processState = .collecting
+        result.memory.pagingState = .collecting
+        result.disk.state = .collecting
+        result.network.state = .collecting
+        result.gpu.collecting = true
+        return result
+    }()
 }

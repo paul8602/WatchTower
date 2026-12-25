@@ -2,62 +2,43 @@ import Darwin
 import Foundation
 
 final class NetworkSampler {
-    private var previousIn: UInt64?
-    private var previousOut: UInt64?
-    private var previousInterfaces: [String: (inBytes: UInt64, outBytes: UInt64)] = [:]
-    private var previousSampleAt: Date?
+    struct Interface: Hashable {
+        let name: String
+        let index: UInt32
+    }
 
-    func sample() -> NetworkSnapshot {
+    private var tracker = RateTracker<Interface>()
+
+    func sample(elapsed: TimeInterval?) -> NetworkSnapshot {
+        sample(interfaceCounters(), elapsed: elapsed)
+    }
+
+    func sample(_ current: [Interface: Counters], elapsed: TimeInterval?) -> NetworkSnapshot {
+        let result = tracker.update(current, elapsed: elapsed)
         var snapshot = NetworkSnapshot()
-        let current = interfaceCounters()
-        let now = Date()
-        let totalIn = current.values.reduce(UInt64(0)) { $0 + $1.inBytes }
-        let totalOut = current.values.reduce(UInt64(0)) { $0 + $1.outBytes }
-        snapshot.downloadTotal = totalIn
-        snapshot.uploadTotal = totalOut
+        snapshot.state = result.state
+        guard !current.isEmpty else { return snapshot }
 
-        if let previousIn, let previousOut, let previousSampleAt {
-            let dt = now.timeIntervalSince(previousSampleAt)
-            if dt > 0 {
-                snapshot.downloadBytesPerSecond = Double(delta(totalIn, previousIn)) / dt
-                snapshot.uploadBytesPerSecond = Double(delta(totalOut, previousOut)) / dt
-            }
-        } else {
-            snapshot.downloadBytesPerSecond = 0
-            snapshot.uploadBytesPerSecond = 0
+        snapshot.downloadTotal = current.values.reduce(0) { $0 + $1.input }
+        snapshot.uploadTotal = current.values.reduce(0) { $0 + $1.output }
+        snapshot.downloadBytesPerSecond = result.total?.input
+        snapshot.uploadBytesPerSecond = result.total?.output
+        for (key, counts) in current where counts.input > 0 || counts.output > 0 {
+            let rate = result.rates[key]
+            snapshot.interfaces.append(NetworkInterfaceMetric(
+                name: key.name,
+                downloadBytesPerSecond: rate?.input,
+                uploadBytesPerSecond: rate?.output,
+                downloadTotal: counts.input,
+                uploadTotal: counts.output
+            ))
         }
-
-        var interfaces: [NetworkInterfaceMetric] = []
-        for (name, counters) in current {
-            let previous = previousInterfaces[name]
-            let dt = previousSampleAt.map { now.timeIntervalSince($0) } ?? 0
-            let down = (previous != nil && dt > 0) ? Double(delta(counters.inBytes, previous!.inBytes)) / dt : 0
-            let up = (previous != nil && dt > 0) ? Double(delta(counters.outBytes, previous!.outBytes)) / dt : 0
-            if counters.inBytes > 0 || counters.outBytes > 0 {
-                interfaces.append(
-                    NetworkInterfaceMetric(
-                        name: name,
-                        downloadBytesPerSecond: down,
-                        uploadBytesPerSecond: up,
-                        downloadTotal: counters.inBytes,
-                        uploadTotal: counters.outBytes
-                    )
-                )
-            }
-        }
-        snapshot.interfaces = interfaces.sorted {
-            ($0.downloadBytesPerSecond + $0.uploadBytesPerSecond) > ($1.downloadBytesPerSecond + $1.uploadBytesPerSecond)
-        }
-
-        previousIn = totalIn
-        previousOut = totalOut
-        previousInterfaces = current
-        previousSampleAt = now
+        snapshot.interfaces.sort { $0.throughput > $1.throughput }
         return snapshot
     }
 
-    private func interfaceCounters() -> [String: (inBytes: UInt64, outBytes: UInt64)] {
-        var result: [String: (inBytes: UInt64, outBytes: UInt64)] = [:]
+    private func interfaceCounters() -> [Interface: Counters] {
+        var result: [Interface: Counters] = [:]
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0 else { return result }
         defer { freeifaddrs(ifaddr) }
@@ -71,7 +52,8 @@ final class NetworkSampler {
             if shouldSkip(name) { continue }
             guard let data = interface.ifa_data else { continue }
             let stats = data.assumingMemoryBound(to: if_data.self).pointee
-            result[name] = (UInt64(stats.ifi_ibytes), UInt64(stats.ifi_obytes))
+            let index = UInt32(UnsafeRawPointer(addr).assumingMemoryBound(to: sockaddr_dl.self).pointee.sdl_index)
+            result[Interface(name: name, index: index)] = Counters(input: UInt64(stats.ifi_ibytes), output: UInt64(stats.ifi_obytes))
         }
         return result
     }
@@ -79,8 +61,8 @@ final class NetworkSampler {
     private func shouldSkip(_ name: String) -> Bool {
         name == "lo0" || name.hasPrefix("awdl") || name.hasPrefix("llw") || name.hasPrefix("utun") || name.hasPrefix("anpi") || name.hasPrefix("ap")
     }
+}
 
-    private func delta(_ current: UInt64, _ previous: UInt64) -> UInt64 {
-        current >= previous ? current - previous : current
-    }
+private extension NetworkInterfaceMetric {
+    var throughput: Double { (downloadBytesPerSecond ?? 0) + (uploadBytesPerSecond ?? 0) }
 }

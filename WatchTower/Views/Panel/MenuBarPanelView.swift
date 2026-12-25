@@ -8,6 +8,7 @@ struct MenuBarPanelView: View {
 
     private var palette: ThemePalette { ThemePalette.resolve(colorScheme) }
 
+    let router: MainWindowRouter
     @State private var tab: MetricTab = .memory
 
     var body: some View {
@@ -19,13 +20,21 @@ struct MenuBarPanelView: View {
                 Spacer()
                 Button {
                     NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "main")
+                    router.open(tab) { value in
+                        openWindow(id: "main", value: value)
+                    }
                 } label: {
-                    Image(systemName: "macwindow")
-                        .foregroundStyle(palette.secondaryText)
+                    HStack(spacing: 6) {
+                        let count = metrics.incidents.events(for: tab).count
+                        if count > 0 {
+                            Text("\(count) 条异常").font(.caption).foregroundStyle(palette.warning)
+                        }
+                        Image(systemName: "macwindow").foregroundStyle(palette.secondaryText)
+                    }
                 }
                 .buttonStyle(.plain)
-                .help("打开主窗口")
+                .help("打开\(tab.title)趋势")
+                .accessibilityLabel("打开\(tab.title)趋势")
 
                 Button {
                     NSApp.activate(ignoringOtherApps: true)
@@ -49,12 +58,6 @@ struct MenuBarPanelView: View {
         .background(palette.background)
         .themeAware()
         .preferredColorScheme(settings.themeMode.colorScheme)
-        .onAppear {
-            settings.applyAppearance()
-            metrics.setConsumerVisible(true)
-        }
-        .onDisappear {
-            metrics.setConsumerVisible(false)
-        }
+        .background(MetricWindowObserver(store: metrics, tab: tab, compact: true))
     }
 }

@@ -2,33 +2,40 @@ import Foundation
 import IOKit
 
 final class DiskSampler {
-    private var previousRead: UInt64?
-    private var previousWrite: UInt64?
-    private var previousSampleAt: Date?
+    private var tracker = RateTracker<UInt64>()
 
-    func sample() -> DiskSnapshot {
-        var snapshot = DiskSnapshot()
-        snapshot.volumes = volumes()
+    private let readVolumes: () -> [DiskVolumeMetric]
+    private var cachedVolumes: (uptime: TimeInterval, values: [DiskVolumeMetric])?
 
-        let totals = ioTotals()
-        let now = Date()
-        if let previousRead, let previousWrite, let previousSampleAt {
-            let dt = now.timeIntervalSince(previousSampleAt)
-            if dt > 0 {
-                snapshot.readBytesPerSecond = Double(totals.read &- previousRead) / dt
-                snapshot.writeBytesPerSecond = Double(totals.write &- previousWrite) / dt
-            }
-        } else {
-            snapshot.readBytesPerSecond = 0
-            snapshot.writeBytesPerSecond = 0
+    init(readVolumes: @escaping () -> [DiskVolumeMetric] = DiskSampler.volumes) {
+        self.readVolumes = readVolumes
+    }
+
+    func sample(elapsed: TimeInterval?) -> DiskSnapshot {
+        sample(deviceCounters(), elapsed: elapsed)
+    }
+
+    func invalidateVolumes() { cachedVolumes = nil }
+
+    func volumes(at uptime: TimeInterval) -> [DiskVolumeMetric] {
+        if let cache = cachedVolumes, uptime >= cache.uptime, uptime - cache.uptime < 15 {
+            return cache.values
         }
-        previousRead = totals.read
-        previousWrite = totals.write
-        previousSampleAt = now
+        let values = readVolumes()
+        cachedVolumes = (uptime, values)
+        return values
+    }
+
+    func sample(_ counters: [UInt64: Counters], elapsed: TimeInterval?) -> DiskSnapshot {
+        let result = tracker.update(counters, elapsed: elapsed)
+        var snapshot = DiskSnapshot()
+        snapshot.state = result.state
+        snapshot.readBytesPerSecond = result.total?.input
+        snapshot.writeBytesPerSecond = result.total?.output
         return snapshot
     }
 
-    private func volumes() -> [DiskVolumeMetric] {
+    private static func volumes() -> [DiskVolumeMetric] {
         let keys: [URLResourceKey] = [
             .volumeNameKey,
             .volumeTotalCapacityKey,
@@ -68,15 +75,14 @@ final class DiskSampler {
         return result.sorted { $0.totalBytes > $1.totalBytes }
     }
 
-    private func ioTotals() -> (read: UInt64, write: UInt64) {
+    private func deviceCounters() -> [UInt64: Counters] {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator) == KERN_SUCCESS else {
-            return (0, 0)
+            return [:]
         }
         defer { IOObjectRelease(iterator) }
 
-        var read: UInt64 = 0
-        var write: UInt64 = 0
+        var counters: [UInt64: Counters] = [:]
         var service = IOIteratorNext(iterator)
         while service != 0 {
             defer {
@@ -86,16 +92,12 @@ final class DiskSampler {
             guard let stats = IORegistryEntryCreateCFProperty(service, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] else {
                 continue
             }
-            read += uint64(stats["Bytes (Read)"])
-            write += uint64(stats["Bytes (Write)"])
+            var registryID: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(service, &registryID) == KERN_SUCCESS,
+                  let read = stats["Bytes (Read)"] as? NSNumber, read.int64Value >= 0,
+                  let write = stats["Bytes (Write)"] as? NSNumber, write.int64Value >= 0 else { continue }
+            counters[registryID] = Counters(input: read.uint64Value, output: write.uint64Value)
         }
-        return (read, write)
-    }
-
-    private func uint64(_ value: Any?) -> UInt64 {
-        if let number = value as? NSNumber { return number.uint64Value }
-        if let value = value as? UInt64 { return value }
-        if let value = value as? Int { return UInt64(max(0, value)) }
-        return 0
+        return counters
     }
 }

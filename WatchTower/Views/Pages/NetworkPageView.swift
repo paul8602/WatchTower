@@ -9,8 +9,8 @@ struct NetworkPageView: View {
     var body: some View {
         VStack(spacing: compact ? 12 : 16) {
             HStack(spacing: 12) {
-                rateCard(title: "下载", value: ByteFormat.rate(snapshot.downloadBytesPerSecond), color: palette.accent)
-                rateCard(title: "上传", value: ByteFormat.rate(snapshot.uploadBytesPerSecond), color: palette.wiredMemory)
+                rateCard(title: "下载", value: ByteFormat.rate(snapshot.downloadBytesPerSecond, state: snapshot.state), color: palette.accent)
+                rateCard(title: "上传", value: ByteFormat.rate(snapshot.uploadBytesPerSecond, state: snapshot.state), color: palette.wiredMemory)
             }
 
             CardSection {

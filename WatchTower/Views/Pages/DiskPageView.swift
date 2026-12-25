@@ -9,8 +9,8 @@ struct DiskPageView: View {
     var body: some View {
         VStack(spacing: compact ? 12 : 16) {
             HStack(spacing: 12) {
-                rateCard(title: "读取", value: ByteFormat.rate(snapshot.readBytesPerSecond), color: palette.accent)
-                rateCard(title: "写入", value: ByteFormat.rate(snapshot.writeBytesPerSecond), color: palette.warning)
+                rateCard(title: "读取", value: ByteFormat.rate(snapshot.readBytesPerSecond, state: snapshot.state), color: palette.accent)
+                rateCard(title: "写入", value: ByteFormat.rate(snapshot.writeBytesPerSecond, state: snapshot.state), color: palette.warning)
             }
 
             CardSection {

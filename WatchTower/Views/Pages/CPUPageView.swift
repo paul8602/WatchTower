@@ -13,6 +13,7 @@ struct CPUPageView: View {
                 percent: snapshot.totalPercent,
                 title: "CPU",
                 colors: [palette.success, palette.accent],
+                placeholder: snapshot.state.placeholder,
                 size: compact ? 118 : 148
             )
             .frame(maxWidth: .infinity)
@@ -20,7 +21,7 @@ struct CPUPageView: View {
 
             CardSection {
                 if snapshot.corePercents.isEmpty {
-                    Text("正在采集核心占用")
+                    Text(snapshot.state == .collecting ? "正在采集核心占用" : "核心占用不可用")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.secondaryText)
                 } else {
@@ -30,7 +31,7 @@ struct CPUPageView: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.secondaryText)
                                 .frame(width: 52, alignment: .leading)
-                            UsageBarView(progress: value / 100, tint: palette.success)
+                            UsageBarView(progress: (value ?? 0) / 100, tint: palette.success)
                             Text(ByteFormat.percent(value))
                                 .font(.system(size: 12, weight: .medium, design: .rounded))
                                 .foregroundStyle(palette.primaryText)
@@ -45,26 +46,23 @@ struct CPUPageView: View {
                 KeyValueRow(title: "负载 1 分钟", value: loadText(snapshot.loadAverage?.0))
                 KeyValueRow(title: "负载 5 分钟", value: loadText(snapshot.loadAverage?.1))
                 KeyValueRow(title: "负载 15 分钟", value: loadText(snapshot.loadAverage?.2))
-                KeyValueRow(title: "温度", value: temperatureText)
-                KeyValueRow(title: "热压力", value: snapshot.thermalState.title)
+                KeyValueRow(title: "热压力", value: snapshot.thermalState?.title ?? "未知")
             }
 
             CardSection {
                 Text("进程")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(palette.accent)
+                if snapshot.topProcesses.isEmpty {
+                    Text(snapshot.processState.emptyRankingLabel)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                }
                 ForEach(Array(snapshot.topProcesses.prefix(processLimit))) { process in
                     ProcessRowView(process: process, showsCPU: true)
                 }
             }
         }
-    }
-
-    private var temperatureText: String {
-        if let value = snapshot.temperatureCelsius {
-            return String(format: "%.1f °C", value)
-        }
-        return snapshot.thermalState.title
     }
 
     private func loadText(_ value: Double?) -> String {

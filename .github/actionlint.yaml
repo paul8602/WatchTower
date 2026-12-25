@@ -1,0 +1,4 @@
+# Hosted Intel image missing from actionlint 1.7.9's built-in list.
+# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+self-hosted-runner:
+  labels: [macos-26-intel]

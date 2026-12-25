@@ -10,3 +10,6 @@ xcuserdata/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+__pycache__/
+*.pyc
