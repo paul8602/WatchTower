@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*"
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    name: Build DMG and publish Release
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Build Release app
+        run: |
+          xcodebuild \
+            -project WatchTower.xcodeproj \
+            -scheme WatchTower \
+            -configuration Release \
+            -derivedDataPath build \
+            -destination "platform=macOS" \
+            MARKETING_VERSION="${{ steps.version.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package DMG
+        run: |
+          chmod +x Scripts/package-dmg.sh
+          ./Scripts/package-dmg.sh \
+            "build/Build/Products/Release/WatchTower.app" \
+            "${{ steps.version.outputs.version }}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          DMG="dist/WatchTower-${{ steps.version.outputs.version }}.dmg"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${DMG}" --clobber
+          else
+            gh release create "${TAG}" "${DMG}" \
+              --title "WatchTower ${TAG}" \
+              --generate-notes
+          fi
