@@ -149,6 +149,10 @@ struct MetricsSnapshot {
     var gpu = GPUSnapshot()
     // nil while the detail window is hidden or waiting for its first scan.
     var allProcesses: [ProcessListEntry]?
+    var sequence: UInt64 = 0
+    var comparisons: ProcessComparisons?
+    // Transient, removed before publishing the live snapshot.
+    var recorded: RecordedRankings?
 
     static let empty: MetricsSnapshot = {
         var result = MetricsSnapshot()

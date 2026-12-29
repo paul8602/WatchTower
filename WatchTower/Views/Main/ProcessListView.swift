@@ -9,10 +9,54 @@ extension ProcessListEntry {
 
 @MainActor
 final class ProcessListState: ObservableObject {
-    @Published var query = ""
+    struct Target {
+        let id: ProcessListEntry.ID
+        let after: UInt64
+    }
+
+    @Published var query = "" {
+        didSet { if oldValue != query { cancelLocation() } }
+    }
+    @Published private(set) var target: Target?
+    @Published var selection: ProcessListEntry.ID?
+    @Published private(set) var status: String?
+
+    func cancelLocation() {
+        target = nil
+        selection = nil
+        status = nil
+    }
+
+    func search(name: String, byCPU: Bool) {
+        showAll(byCPU: byCPU)
+        query = name
+    }
+
+    func locate(_ id: ProcessListEntry.ID, after sequence: UInt64, byCPU: Bool) {
+        showAll(byCPU: byCPU)
+        target = Target(id: id, after: sequence)
+        status = "正在核对 PID 和启动时间"
+    }
+
+    // Only a scan dispatched after the click can resolve a navigation request.
+    // Never follow a replacement process, even when its name is identical.
+    @discardableResult
+    func resolve(in snapshot: MetricsSnapshot) -> ProcessListEntry.ID? {
+        guard let target, snapshot.sequence > target.after,
+              let entries = snapshot.allProcesses else { return nil }
+        let row = entries.first { $0.pid == target.id.pid }
+        let match: ProcessComparisons.Match = entries.isEmpty ? .unreadable : .resolve(target.id, row: row)
+        self.target = nil
+        status = match.status
+        guard case let .found(entry) = match else { return nil }
+        selection = entry.id
+        return entry.id
+    }
+
     @Published var order = [KeyPathComparator(\ProcessListEntry.memorySort, order: .reverse)]
 
     func showAll(byCPU: Bool) {
+        cancelLocation()
         query = ""
         order = byCPU ? [KeyPathComparator(\.cpuSort, order: .reverse)]
                       : [KeyPathComparator(\.memorySort, order: .reverse)]
@@ -45,22 +89,39 @@ struct ProcessListView: View {
     @EnvironmentObject private var metrics: MetricsStore
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var list: ProcessListState
-    @State private var selection: ProcessListEntry.ID?
 
     var body: some View {
         let entries = metrics.snapshot.allProcesses
         let total = entries?.count ?? 0
         let rows = list.rows(in: entries ?? [])
         VStack(spacing: 0) {
-            Group {
-                if entries == nil {
-                    ProgressView("正在读取进程")
-                } else if total == 0 {
-                    ContentUnavailableView("无法读取进程", systemImage: "exclamationmark.triangle")
-                } else if rows.isEmpty {
-                    ContentUnavailableView.search(text: list.query)
-                } else {
-                    processTable(rows)
+            if let status = list.status {
+                HStack {
+                    Label(status, systemImage: "scope")
+                    Spacer()
+                    Button("关闭") { list.cancelLocation() }.buttonStyle(.borderless)
+                }
+                .padding(12)
+            }
+            ScrollViewReader { proxy in
+                Group {
+                    if entries == nil {
+                        ProgressView("正在读取进程")
+                    } else if total == 0 {
+                        ContentUnavailableView("无法读取进程", systemImage: "exclamationmark.triangle")
+                    } else if rows.isEmpty {
+                        ContentUnavailableView.search(text: list.query)
+                    } else {
+                        processTable(rows)
+                    }
+                }
+                .onChange(of: metrics.snapshot.sequence, initial: true) { _, _ in
+                    if let id = list.resolve(in: metrics.snapshot) {
+                        proxy.scrollTo(id, anchor: .center)
+                    } else if let selection = list.selection, let entries,
+                              !entries.contains(where: { $0.id == selection }) {
+                        list.selection = nil
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -83,7 +144,7 @@ struct ProcessListView: View {
     }
 
     private func processTable(_ rows: [ProcessListEntry]) -> some View {
-        Table(rows, selection: $selection, sortOrder: $list.order) {
+        Table(rows, selection: $list.selection, sortOrder: $list.order) {
             TableColumn("进程名称", value: \.name) { entry in
                 HStack(spacing: 6) {
                     Text(entry.name)

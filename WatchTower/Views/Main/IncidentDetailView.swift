@@ -10,6 +10,8 @@ extension Incident {
 }
 
 struct IncidentDetailView: View {
+    @EnvironmentObject private var list: ProcessListState
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.palette) private var palette
     let incident: Incident
 
@@ -50,6 +52,12 @@ struct IncidentDetailView: View {
                         Spacer()
                         Text(incident.tab == .cpu ? ByteFormat.percent(row.cpuPercent) : ByteFormat.memory(row.residentBytes))
                             .fontWeight(.medium)
+                        Button("查找同名进程") {
+                            list.search(name: row.name, byCPU: incident.tab == .cpu)
+                            openWindow(id: "processes")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("只按名称搜索，无法确认是否是当时的进程")
                     }
                 }
             } else {

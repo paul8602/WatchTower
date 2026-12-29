@@ -48,6 +48,32 @@ final class NavigationAndSettingsTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testIncidentRouteCreatesOrRetargetsOnlyTheFocusedWindow() {
+        _ = NSApplication.shared
+        let router = MainWindowRouter()
+        let id = UUID(), other = UUID()
+        var value: String?
+        router.open(.cpu, incidentID: id) { value = $0 }
+        let first = WindowNavigation(router: router, initialValue: value)
+        let second = WindowNavigation(router: router, initialValue: nil)
+        XCTAssertEqual(first.tab, .cpu)
+        XCTAssertEqual(first.incidentID, id)
+        let a = NavigationWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        let b = NavigationWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        router.register(a, navigation: first)
+        router.register(b, navigation: second)
+        router.focus(b)
+        router.open(.memory, incidentID: other) { _ in XCTFail() }
+        XCTAssertEqual(first.incidentID, id)
+        XCTAssertEqual(second.incidentID, other)
+        XCTAssertEqual(b.presentations, 1)
+        router.open(.memory) { _ in XCTFail() }
+        XCTAssertNil(second.incidentID)
+        first.tab = .memory
+        XCTAssertNil(first.incidentID)
+    }
+
     func testUnitsAndLiveMenuValues() {
         var frame = MetricsSnapshot.empty
         for tab in [MetricTab.cpu, .memory, .gpu] { XCTAssertEqual(tab.formatTrend(0), "0%") }

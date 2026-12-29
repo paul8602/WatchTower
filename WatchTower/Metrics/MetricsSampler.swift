@@ -50,6 +50,8 @@ final class MetricsSampler: @unchecked Sendable {
         if demand.processes {
             let processes = processSampler.sample(demand: demand, elapsed: elapsed)
             snapshot.allProcesses = processes.all
+            snapshot.comparisons = processes.comparisons
+            snapshot.recorded = processes.recorded
             snapshot.memory.topProcesses = processes.memory
             snapshot.memory.processState = processes.memory.isEmpty ? .unavailable : .ready
             snapshot.cpu.topProcesses = processes.cpu

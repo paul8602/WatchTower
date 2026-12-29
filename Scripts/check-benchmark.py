@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the 3 × 4 matched benchmark and print background medians."""
+"""Check matched benchmarks and print paired medians for each workload."""
 import csv
 import math
 import sys
@@ -8,6 +8,7 @@ from statistics import median
 
 BASELINES = ("original", "phase1")
 TARGETS = ("phase2", "phase4")
+PAIRED = ("v112", "v120")
 MODES = ("icon", "cpu", "panel", "both")
 
 
@@ -17,7 +18,7 @@ def read_measurements(path):
         for row in csv.DictReader(stream):
             revision, mode, run = (row.pop(k) for k in ("revision", "mode", "run"))
             group = groups[revision, mode]
-            if revision not in BASELINES + TARGETS or mode not in MODES or run in group:
+            if revision not in BASELINES + TARGETS + PAIRED or mode not in MODES or run in group:
                 raise ValueError(f"重复或未知记录 {revision} {mode} {run}")
             values = {k: float(v) for k, v in row.items()}
             if not all(math.isfinite(v) and v >= 0 for v in values.values()):
@@ -29,17 +30,23 @@ def read_measurements(path):
             values["cpu_ms_per_sample"] = 1000 * values["cpu_s"] / samples
             group[run] = values
     revisions = {r for r, _ in groups}
-    if len(revisions) != 3 or not set(BASELINES).issubset(revisions):
-        raise ValueError("需要原版、第一阶段与单一待测版本")
-    runs = set(groups["original", "icon"])
+    if revisions == set(PAIRED):
+        baseline = PAIRED[0]
+    elif revisions in [set(BASELINES + (target,)) for target in TARGETS]:
+        baseline = "original"
+    else:
+        raise ValueError("需要 v112 与 v120，或原版、第一阶段与单一待测版本")
+    runs = set(groups[baseline, "icon"])
     if len(runs) < 3 or any(set(groups[r, m]) != runs for r in revisions for m in MODES):
-        raise ValueError("需要三版、四种场景、至少三轮完整的配对数据")
+        raise ValueError("需要所有版本、四种场景、至少三轮完整的配对数据")
     return groups
 
 
 def check(groups):
     failures = []
-    target = next(r for r in TARGETS if (r, "icon") in groups)
+    paired = ("v120", "icon") in groups
+    baseline, target = PAIRED if paired else ("phase1", next(r for r in TARGETS if (r, "icon") in groups))
+    print(f"{baseline} → {target}")
     for mode in MODES:
         def med(rev, key):
             return median(row[key] for row in groups[rev, mode].values())
@@ -47,7 +54,7 @@ def check(groups):
         print(mode)
         for key in ("cpu_s", "cpu_percent", "cpu_ms_per_sample", "mean_rss_mib",
                     "end_rss_mib", "interrupt_wakeups", "samples", "process_scans", "volume_queries"):
-            old, new = med("phase1", key), med(target, key)
+            old, new = med(baseline, key), med(target, key)
             print(f"  {key:20s} {old:9.4f} → {new:9.4f}")
         for run, row in groups[target, mode].items():
             if row["volume_queries"] != 0:
@@ -56,7 +63,13 @@ def check(groups):
                 failures.append(f"{mode} 第 {run} 轮在后台扫描进程")
             if mode in MODES[2:] and abs(row["process_scans"] - row["samples"]) > 1:
                 failures.append(f"{mode} 第 {run} 轮排行扫描次数异常")
-        if mode in MODES[:2]:
+        if paired and mode in MODES[:2]:
+            for run, row in groups[baseline, mode].items():
+                if row["volume_queries"] or row["process_scans"]:
+                    failures.append(f"{mode} 第 {run} 轮基线存在后台扫描或卷查询")
+        # The original optimisation targeted strict savings over continuous
+        # scans. For v1.2 the idle invariant is zero scans and volume queries.
+        if not paired and mode in MODES[:2]:
             if med(target, "cpu_s") >= med("phase1", "cpu_s"):
                 failures.append(f"{mode} 后台 CPU 时间未下降")
             if med(target, "interrupt_wakeups") > med("phase1", "interrupt_wakeups"):

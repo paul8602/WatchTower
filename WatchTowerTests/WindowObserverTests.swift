@@ -20,6 +20,40 @@ private final class TestMetricWindow: NSWindow {
 
 final class WindowObserverTests: XCTestCase {
     @MainActor
+    func testOnlyVisibleDetailRequestsComparisonAndHidingKeepsRecording() async {
+        _ = NSApplication.shared
+        let source = ProcessSampler(listPIDs: { [getpid()] }, resolve: { _ in ("self", "Self", nil) })
+        let store = MetricsStore(sampler: MetricsSampler(processSampler: source))
+        let window = TestMetricWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = MetricWindowObserver.ObserverView()
+        window.contentView = view
+        defer { window.contentView = nil; store.shutdown() }
+        view.configure(store: store, consumer: .compare([getpid()]))
+        store.start(interval: 60)
+        store.startRecording(.fifteen)
+        let session = store.recording?.id
+        func verify(_ visible: Bool) async {
+            let sampled = expectation(description: "next comparison demand")
+            let token = store.$snapshot.dropFirst().prefix(1).sink { _ in sampled.fulfill() }
+            store.didWake()
+            await fulfillment(of: [sampled], timeout: 4)
+            token.cancel()
+            XCTAssertEqual(store.snapshot.comparisons?.rows[getpid()]?.pid, visible ? getpid() : nil)
+            XCTAssertNil(store.snapshot.allProcesses)
+            XCTAssertEqual(store.processHistory.latest?.session, session)
+            XCTAssertEqual(store.processHistory.latest?.time, store.snapshot.timestamp)
+        }
+        await verify(true)
+        window.setMinimized(true)
+        await verify(false)
+        window.setMinimized(false)
+        await verify(true)
+        view.disconnect()
+        await verify(false)
+    }
+
+    @MainActor
     func testFullProcessListOnlyWhileItsWindowIsVisible() async {
         _ = NSApplication.shared
         let sampler = ProcessSampler(listPIDs: { [getpid()] }, resolve: { _ in ("self", "Self", nil) })

@@ -4,7 +4,18 @@ struct HistoryChartView: View {
     @Environment(\.palette) private var palette
     let tab: MetricTab
     let timeline: HistoryTimeline
-    var incidents: [Incident] = []
+    let incidents: [Incident]
+    let history: ProcessHistory?
+
+    init(tab: MetricTab, timeline: HistoryTimeline, incidents: [Incident] = [],
+         history: ProcessHistory? = nil, initialTime: Date? = nil) {
+        self.tab = tab
+        self.timeline = timeline
+        self.incidents = incidents
+        self.history = tab == .cpu || tab == .memory ? history : nil
+        _selected = State(initialValue: initialTime.map { HistorySelection(time: $0, in: timeline) })
+    }
+
     @State private var span = 3600
     @State private var selected: HistorySelection?
     @State private var hover: Date?
@@ -58,7 +69,8 @@ struct HistoryChartView: View {
             }
             readout(cursor)
                 .frame(height: 26)
-            HistoryPlot(tab: tab, points: points, incidents: visibleEvents, start: visibleStart, end: timeline.now, tint: tint,
+            HistoryPlot(tab: tab, points: points, incidents: visibleEvents,
+                        recorded: history?.spans ?? [], start: visibleStart, end: timeline.now, tint: tint,
                         marker: cursor, locked: selected != nil, hover: $hover) { date in
                 selected = HistorySelection(time: date, in: timeline)
             }
@@ -77,11 +89,38 @@ struct HistoryChartView: View {
                 } else {
                     Text("原始读数")
                 }
+                if let history, history.count > 0 {
+                    Button {
+                        if let latest = history.latest { select(latest.time) }
+                    } label: {
+                        Label("最近明细", systemImage: "record.circle")
+                            .foregroundStyle(palette.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Spacer()
                 Text("点按或拖动查看")
             }
             .foregroundStyle(palette.secondaryText)
             .font(.caption)
+            if let history, let selected {
+                let frame = history.frame(at: selected.time)
+                HStack {
+                    Text("进程明细").fontWeight(.medium)
+                    Spacer()
+                    stepButton(history.adjacent(to: frame?.time ?? selected.time, forward: false), forward: false)
+                    stepButton(history.adjacent(to: frame?.time ?? selected.time, forward: true), forward: true)
+                }
+                .font(.callout)
+                if let frame {
+                    ProcessReview(tab: tab, frame: frame, summary: selected.point?.isSummary == true)
+                        .id(frame.time)
+                } else {
+                    Text("该时刻没有进程明细。开启详细记录后可回看采到的进程。")
+                        .font(.callout)
+                        .foregroundStyle(palette.secondaryText)
+                }
+            }
             if !visibleEvents.isEmpty {
                 Divider()
                 IncidentPicker(incidents: visibleEvents, selected: detail?.id) { event in
@@ -97,6 +136,20 @@ struct HistoryChartView: View {
         .onChange(of: timeline.now) { old, now in
             if now < old || (selected?.time ?? now) < timeline.cutoff { reset() }
         }
+    }
+
+    private func select(_ date: Date) {
+        selected = HistorySelection(time: date, in: timeline)
+    }
+
+    private func stepButton(_ date: Date?, forward: Bool) -> some View {
+        Button {
+            if let date { select(date) }
+        } label: {
+            Label(forward ? "下一帧" : "上一帧", systemImage: forward ? "chevron.right" : "chevron.left")
+        }
+        .buttonStyle(.borderless)
+        .disabled(date == nil)
     }
 
     @ViewBuilder
@@ -150,6 +203,7 @@ private struct HistoryPlot: View {
     let tab: MetricTab
     let points: [HistoryPoint]
     let incidents: [Incident]
+    let recorded: [ClosedRange<Date>]
     let start: Date
     let end: Date
     let tint: Color
@@ -249,6 +303,11 @@ private struct HistoryPlot: View {
             grid.move(to: CGPoint(x: 0, y: y(top * fraction)))
             grid.addLine(to: CGPoint(x: size.width, y: y(top * fraction)))
             context.stroke(grid, with: .color(palette.separator), lineWidth: 1)
+        }
+        for interval in recorded where interval.upperBound >= start {
+            let left = min(x(interval.lowerBound), size.width - 2)
+            let bar = CGRect(x: left, y: size.height - 3, width: max(2, x(interval.upperBound) - left), height: 3)
+            context.fill(Path(roundedRect: bar, cornerRadius: 1.5), with: .color(palette.accent))
         }
         for event in incidents {
             var mark = Path()

@@ -22,14 +22,14 @@ final class MainWindowRouter {
         if lastFocused === window { lastFocused = nil }
     }
 
-    func open(_ tab: MetricTab, create: (String) -> Void) {
+    func open(_ tab: MetricTab, incidentID: UUID? = nil, create: (String) -> Void) {
         let target = lastFocused ?? NSApp.orderedWindows.first { targets.object(forKey: $0) != nil }
             ?? targets.keyEnumerator().nextObject() as? NSWindow
         guard let target, let navigation = targets.object(forKey: target) else {
-            create(tab.rawValue)
+            create(tab.rawValue + (incidentID.map { "/" + $0.uuidString } ?? ""))
             return
         }
-        navigation.show(tab)
+        navigation.show(tab, incidentID: incidentID)
         if target.isMiniaturized { target.deminiaturize(nil) }
         target.makeKeyAndOrderFront(nil)
     }
@@ -37,17 +37,23 @@ final class MainWindowRouter {
 
 @MainActor
 final class WindowNavigation: ObservableObject {
-    @Published var tab: MetricTab
+    @Published var tab: MetricTab {
+        didSet { if oldValue != tab { incidentID = nil } }
+    }
+    private(set) var incidentID: UUID?
     @Published private(set) var route = UUID()
     let router: MainWindowRouter
 
     init(router: MainWindowRouter, initialValue: String?) {
         self.router = router
-        tab = initialValue.flatMap(MetricTab.init(rawValue:)) ?? .memory
+        let parts = initialValue?.components(separatedBy: "/") ?? []
+        tab = parts.first.flatMap(MetricTab.init(rawValue:)) ?? .memory
+        incidentID = parts.count == 2 ? UUID(uuidString: parts[1]) : nil
     }
 
-    func show(_ requested: MetricTab) {
+    func show(_ requested: MetricTab, incidentID: UUID? = nil) {
         tab = requested
+        self.incidentID = incidentID
         route = UUID()
     }
 }

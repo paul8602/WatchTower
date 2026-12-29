@@ -14,7 +14,7 @@ final class ProcessSampler {
     }
 
     typealias Ranking = (memory: [ProcessMetric], cpu: [ProcessMetric], cpuState: SampleState,
-                         all: [ProcessListEntry]?)
+                         all: [ProcessListEntry]?, recorded: RecordedRankings?, comparisons: ProcessComparisons?)
     private var previous: [pid_t: (started: UInt64, cpuTicks: UInt64)] = [:]
     typealias Identity = (id: String, name: String, path: String?)
     static let identityLimit = 1024
@@ -54,7 +54,7 @@ final class ProcessSampler {
 
     func sample(demand: SamplingDemand, elapsed: TimeInterval?) -> Ranking {
         sample(pids: listPIDs(), demand: demand, elapsed: elapsed, fallbackName: Self.shortName) {
-            readProcess($0, includeName: demand.allProcesses)
+            readProcess($0, includeName: demand.allProcesses || demand.recording)
         }
     }
 
@@ -66,18 +66,23 @@ final class ProcessSampler {
         var all: [ProcessListEntry]? = demand.allProcesses ? [] : nil
         all?.reserveCapacity(pids.count)
         var unavailable = Set<pid_t>()
-        let needsRanking = demand.capture || demand.memoryRows > 0 || demand.cpuRows > 0
+        var members: [String: [ProcessListEntry]] = [:]
+        var targets: [pid_t: ProcessListEntry] = [:]
+        let needsRanking = demand.capture || demand.recording || demand.memoryRows > 0 || demand.cpuRows > 0
 
         for pid in pids where pid >= 0 && current[pid] == nil {
             guard pid > 0 || demand.allProcesses else { continue }
-            if demand.allProcesses && unavailable.contains(pid) { continue }
+            let comparing = demand.comparisonPIDs.contains(pid)
+            if unavailable.contains(pid) { continue }
             guard let row = read(pid) else {
                 // The OS can enumerate a PID without allowing its resource counters to be read.
-                guard demand.allProcesses else { continue }
+                guard demand.allProcesses || comparing else { continue }
                 unavailable.insert(pid)
-                all?.append(ProcessListEntry(pid: pid, started: nil,
+                let entry = ProcessListEntry(pid: pid, started: nil,
                     name: fallbackName(pid) ?? (pid == 0 ? "kernel_task" : "未知进程"),
-                    application: nil, memoryBytes: nil, cpuPercent: nil))
+                    application: nil, memoryBytes: nil, cpuPercent: nil)
+                all?.append(entry)
+                if comparing { targets[pid] = entry }
                 continue
             }
             current[pid] = (row.started, row.cpuTicks)
@@ -87,9 +92,14 @@ final class ProcessSampler {
                 let seconds = Double(row.cpuTicks - old.cpuTicks) * Self.secondsPerTick
                 cpu = seconds / elapsed * 100
             }
-            all?.append(ProcessListEntry(pid: pid, started: row.started,
-                name: row.processName ?? row.name, application: row.name,
-                memoryBytes: row.memoryBytes, cpuPercent: cpu))
+            if demand.recording || demand.allProcesses || comparing {
+                let entry = ProcessListEntry(pid: pid, started: row.started,
+                    name: row.processName ?? row.name, application: row.name,
+                    memoryBytes: row.memoryBytes, cpuPercent: cpu)
+                all?.append(entry)
+                if comparing { targets[pid] = entry }
+                if demand.recording && pid > 0 { members[row.id, default: []].append(entry) }
+            }
             guard needsRanking, pid > 0 else { continue }
             var group = groups[row.id] ?? AggregatedProcess(id: row.id, name: row.name, path: row.path)
             group.memoryBytes += row.memoryBytes
@@ -115,15 +125,37 @@ final class ProcessSampler {
                                      cpuPercent: group.cpuPercent, icon: icon)
             }
         }
-        let memory = demand.memoryRows > 0 || demand.capture
-            ? metrics(groups.values.sorted { $0.memoryBytes > $1.memoryBytes }, rows: demand.memoryRows) : []
-        let cpu = demand.cpuRows > 0 || demand.capture
-            ? metrics(groups.values.filter { $0.cpuPercent != nil }.sorted {
-                ($0.cpuPercent ?? 0) > ($1.cpuPercent ?? 0)
-            }, rows: demand.cpuRows) : []
+        let byMemory = demand.memoryRows > 0 || demand.capture || demand.recording
+            ? groups.values.sorted {
+                $0.memoryBytes == $1.memoryBytes ? $0.id < $1.id : $0.memoryBytes > $1.memoryBytes
+            } : []
+        let byCPU = demand.cpuRows > 0 || demand.capture || demand.recording
+            ? groups.values.filter { $0.cpuPercent != nil }.sorted {
+                $0.cpuPercent == $1.cpuPercent ? $0.id < $1.id : ($0.cpuPercent ?? 0) > ($1.cpuPercent ?? 0)
+            } : []
+        let memory = metrics(byMemory, rows: demand.memoryRows)
+        let cpu = metrics(byCPU, rows: demand.cpuRows)
         iconCache = visibleIcons
-        let state: SampleState = current.isEmpty ? .unavailable : (cpu.isEmpty ? .collecting : .ready)
-        return (memory, cpu, state, all)
+        let state: SampleState = current.isEmpty ? .unavailable : (byCPU.isEmpty ? .collecting : .ready)
+        let recorded = demand.recording ? RecordedRankings(
+            cpu: Self.record(byCPU, members: members, cpu: true),
+            memory: Self.record(byMemory, members: members, cpu: false)) : nil
+        let comparisons = demand.comparisonPIDs.isEmpty ? nil : ProcessComparisons(
+            requested: demand.comparisonPIDs, rows: targets, available: !pids.isEmpty)
+        return (memory, cpu, state, all, recorded, comparisons)
+    }
+
+    private static func record(_ groups: [AggregatedProcess], members: [String: [ProcessListEntry]],
+                               cpu: Bool) -> [RecordedRankings.Application] {
+        groups.prefix(5).compactMap { group in
+            guard let total = cpu ? group.cpuPercent : Double(group.memoryBytes) else { return nil }
+            let sorted = (members[group.id] ?? []).compactMap { entry -> RecordedRankings.Process? in
+                guard let value = cpu ? entry.cpuPercent : entry.memoryBytes.map({ Double($0) }) else { return nil }
+                return RecordedRankings.Process(id: entry.id, name: RecordedRankings.displayName(entry.name), value: value)
+            }.sorted { $0.value == $1.value ? $0.id.pid < $1.id.pid : $0.value > $1.value }
+            return RecordedRankings.Application(name: RecordedRankings.displayName(group.name),
+                                                value: total, children: Array(sorted.prefix(3)))
+        }
     }
 
     static func allPIDs(list: (UnsafeMutableRawPointer?, Int32) -> Int32 = proc_listallpids) -> [pid_t] {
@@ -179,6 +211,11 @@ final class ProcessSampler {
     private static func resolveIdentity(_ pid: pid_t) -> (id: String, name: String, path: String?) {
         if let app = NSRunningApplication(processIdentifier: pid), let name = app.localizedName, !name.isEmpty {
             let path = app.bundleURL?.path
+            // A nested .app (for example a browser renderer) can have its own
+            // NSRunningApplication and bundle ID. Count it under the outer app.
+            if let path, path.contains(".app/"), let outer = enclosingAppPath(path) {
+                return appIdentity(at: outer)
+            }
             let id = app.bundleIdentifier ?? path ?? "pid-\(pid)"
             return (id, name, path)
         }
@@ -188,12 +225,7 @@ final class ProcessSampler {
         if pathLength > 0 {
             let path = String(cString: pathBuffer)
             if let appPath = enclosingAppPath(path) {
-                let bundle = Bundle(path: appPath)
-                let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                    ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                    ?? URL(fileURLWithPath: appPath).deletingPathExtension().lastPathComponent
-                let id = bundle?.bundleIdentifier ?? appPath
-                return (id, name, appPath)
+                return appIdentity(at: appPath)
             }
             let name = URL(fileURLWithPath: path).lastPathComponent
             return (path, name, path)
@@ -205,7 +237,15 @@ final class ProcessSampler {
         return ("pid-\(pid)", name.isEmpty ? "pid \(pid)" : name, nil)
     }
 
-    private static func enclosingAppPath(_ path: String) -> String? {
+    private static func appIdentity(at path: String) -> Identity {
+        let bundle = Bundle(path: path)
+        let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        return (bundle?.bundleIdentifier ?? path, name, path)
+    }
+
+    static func enclosingAppPath(_ path: String) -> String? {
         let components = path.split(separator: "/")
         var built: [String] = []
         for component in components {

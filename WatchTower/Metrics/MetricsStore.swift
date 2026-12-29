@@ -5,6 +5,11 @@ import Foundation
 @MainActor
 final class MetricsStore: ObservableObject {
     @Published private(set) var snapshot = MetricsSnapshot.empty
+    private(set) var sampleSequence: UInt64 = 0
+    @Published private(set) var recording: RecordingSession?
+    let processHistory = ProcessHistory()
+    private let continuousNow: () -> ContinuousClock.Instant
+    private var expiration: Task<Void, Never>?
     let history = HistoryStore()
     let incidents = IncidentStore()
     var onNotice: ((IncidentNotice) -> Void)?
@@ -33,8 +38,10 @@ final class MetricsStore: ObservableObject {
     private var warmingCapture = false
     private var capturing = false
 
-    init(sampler: MetricsSampler = MetricsSampler()) {
+    init(sampler: MetricsSampler = MetricsSampler(),
+         continuousNow: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.sampler = sampler
+        self.continuousNow = continuousNow
         let center = NSWorkspace.shared.notificationCenter
         center.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in
@@ -47,9 +54,43 @@ final class MetricsStore: ObservableObject {
             }.store(in: &observers)
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        expiration?.cancel()
+    }
+
+    func startRecording(_ length: RecordingLength) {
+        expireIfNeeded()
+        guard recording == nil else { return }
+        let session = RecordingSession(length, now: continuousNow())
+        schedule.recording = true
+        recording = session
+        // One deadline, no polling or separate process-sampling timer.
+        expiration = Task { [weak self] in
+            try? await Task.sleep(until: session.deadline, clock: .continuous)
+            guard !Task.isCancelled, self?.recording?.id == session.id else { return }
+            self?.expireIfNeeded()
+        }
+        requestSample()
+    }
+
+    func stopRecording() {
+        guard recording != nil else { return }
+        expiration?.cancel()
+        expiration = nil
+        schedule.recording = false
+        if !schedule.demand.processes && captures.isEmpty {
+            queue.async { [sampler] in sampler.pauseProcesses() }
+        }
+        recording = nil
+    }
+
+    private func expireIfNeeded() {
+        if let recording, continuousNow() >= recording.deadline { stopRecording() }
+    }
 
     func didWake() {
+        expireIfNeeded()
         generation += 1
         warmingCapture = false
         queue.async { [sampler] in sampler.resetBaseline() }
@@ -85,6 +126,9 @@ final class MetricsStore: ObservableObject {
         }
         guard timer != nil else { return }
         configureTimer()
+        // Scrubbing through a recording changes the target PIDs frequently.
+        // Read them on the next ordinary tick instead of scanning per pixel.
+        if case .compare = consumer { return }
         if consumer != nil { requestSample() }
     }
 
@@ -127,7 +171,11 @@ final class MetricsStore: ObservableObject {
     private func beginSample() {
         scheduled = false
         guard timer != nil else { return }
+        expireIfNeeded()
         sampling = true
+        sampleSequence += 1
+        let sequence = sampleSequence
+        let sessionID = recording?.id
         let startedIn = generation
         var demand = schedule.demand
         demand.capture = !captures.isEmpty
@@ -142,13 +190,14 @@ final class MetricsStore: ObservableObject {
             }
             let result = (next, effects)
             DispatchQueue.main.async { [weak self] in
-                self?.finishSample(snapshot, startedIn: startedIn, result: result)
+                self?.finishSample(snapshot, startedIn: startedIn, sequence: sequence,
+                                   sessionID: sessionID, result: result)
             }
         }
     }
 
     private func finishSample(_ snapshot: MetricsSnapshot, startedIn: Int,
-                              result: (AlertEvaluator, [AlertAction])) {
+                              sequence: UInt64, sessionID: UUID?, result: (AlertEvaluator, [AlertAction])) {
         defer {
             sampling = false
             capturing = false
@@ -158,6 +207,7 @@ final class MetricsStore: ObservableObject {
             }
         }
         guard startedIn == generation else { return }
+        expireIfNeeded()
         var callbacks: [(MetricsSnapshot) -> Void] = []
         if capturing {
             if !warmingCapture && snapshot.cpu.processState == .collecting {
@@ -173,8 +223,11 @@ final class MetricsStore: ObservableObject {
         }
         capturing = false
         var visible = snapshot
+        visible.sequence = sequence
+        visible.recorded = nil
         let demand = schedule.demand
         if !demand.allProcesses { visible.allProcesses = nil }
+        if demand.comparisonPIDs.isEmpty { visible.comparisons = nil }
         if demand.cpuRows == 0 {
             visible.cpu.topProcesses = []
             visible.cpu.processState = .collecting
@@ -184,16 +237,21 @@ final class MetricsStore: ObservableObject {
             visible.memory.processState = .collecting
         }
         if !demand.volumes { visible.disk.volumes = [] }
-        commit(visible, source: snapshot, evaluated: result)
+        commit(visible, source: snapshot, evaluated: result, sessionID: sessionID)
         for callback in callbacks { callback(snapshot) }
     }
 
     func apply(_ snapshot: MetricsSnapshot) {
-        commit(snapshot, source: snapshot, evaluated: nil)
+        expireIfNeeded()
+        var visible = snapshot
+        visible.recorded = nil
+        commit(visible, source: snapshot, evaluated: nil, sessionID: recording?.id)
     }
 
     private func commit(_ snapshot: MetricsSnapshot, source frame: MetricsSnapshot,
-                        evaluated: (AlertEvaluator, [AlertAction])?) {
+                        evaluated: (AlertEvaluator, [AlertAction])?, sessionID: UUID?) {
+        processHistory.record(at: frame.timestamp, session: sessionID == recording?.id ? sessionID : nil,
+                              rankings: frame.recorded, cadence: schedule.cadence, discontinuity: frame.startsNewSeries)
         if let previous = history.lastDate, previous > snapshot.timestamp { incidents.clear() }
         history.record(snapshot, maxGap: maxGap)
         let actions: [AlertAction]
@@ -221,6 +279,8 @@ final class MetricsStore: ObservableObject {
         pending = false
         captures.removeAll()
         warmingCapture = false
+        stopRecording()
+        processHistory.clear()
         history.clear()
         incidents.clear()
         evaluator = AlertEvaluator()

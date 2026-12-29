@@ -25,6 +25,8 @@ compile_benchmark() {
     if [[ -e "$dir/Metrics/SamplingDemand.swift" ]]; then flags+=(-D ON_DEMAND); fi
     if [[ -e "$dir/Metrics/HistoryStore.swift" ]]; then flags+=(-D HOURLY_HISTORY); fi
     if [[ -e "$dir/Metrics/IncidentStore.swift" ]]; then flags+=(-D INCIDENTS); fi
+    if [[ -e "$dir/Metrics/ProcessHistory.swift" ]]; then flags+=(-D RECORDING); fi
+    if [[ "$target" == v112 || "$target" == v120 ]]; then flags+=(-D PAIRED); fi
     if [[ -d "$src/Notifications" ]]; then extra=("$src"/Notifications/**/*.swift); fi
     "$DEV/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" \
         -sdk "$DEV/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" \
@@ -35,7 +37,12 @@ compile_benchmark() {
 
 header='mode,seconds,samples,cpu_s,end_rss_mib,interrupt_wakeups,first_ms,second_ms,mean_rss_mib,process_scans,volume_queries'
 modes=(icon cpu panel both)
-if [[ "${1:-}" != --compare ]]; then
+if [[ "${1:-}" == --recording ]]; then
+    compile_benchmark "$ROOT" session
+    "$OUT/session/bench" recording 3600
+    exit 0
+fi
+if [[ "${1:-}" != --compare && "${1:-}" != --paired ]]; then
     compile_benchmark "${1:-$ROOT}" single
     echo "$header"
     for ((iteration=1; iteration<=RUNS; iteration++)); do
@@ -46,15 +53,20 @@ if [[ "${1:-}" != --compare ]]; then
     exit 0
 fi
 
-if (( $# != 3 )); then
-    echo "用法: $0 --compare 原版源码根目录 第一阶段源码根目录" >&2
+if [[ "$1" == --paired && $# == 2 ]]; then
+    compile_benchmark "$2" v112
+    compile_benchmark "$ROOT" v120
+    versions=(v112 v120)
+elif [[ "$1" == --compare && $# == 3 ]]; then
+    compile_benchmark "$2" original
+    compile_benchmark "$3" phase1
+    compile_benchmark "$ROOT" phase4
+    versions=(original phase1 phase4)
+else
+    echo "用法: $0 --paired 1.1.2源码目录 | --recording | --compare 原版源码根目录 第一阶段源码根目录" >&2
     exit 1
 fi
-compile_benchmark "$2" original
-compile_benchmark "$3" phase1
-compile_benchmark "$ROOT" phase4
 echo "revision,run,$header"
-versions=(original phase1 phase4)
 for ((iteration=1; iteration<=RUNS; iteration++)); do
     echo "$(date '+%F %T') 开始第 $iteration 轮" >&2
     jobs_to_wait=()
@@ -74,5 +86,5 @@ for ((iteration=1; iteration<=RUNS; iteration++)); do
         done
     done
     # Rotate the launch order between matched rounds.
-    versions=("${versions[2]}" "${versions[3]}" "${versions[1]}")
+    versions=("${versions[@]:1}" "${versions[1]}")
 done

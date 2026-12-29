@@ -26,8 +26,13 @@ struct MainWindowView: View {
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    let events = metrics.incidents.events(for: tab)
+                    if tab == .cpu || tab == .memory || metrics.recording != nil {
+                        RecordingControl()
+                    }
                     HistoryChartView(tab: tab, timeline: metrics.history.timeline(for: tab),
-                                     incidents: metrics.incidents.events(for: tab))
+                                     incidents: events, history: metrics.processHistory,
+                                     initialTime: events.first { $0.id == navigation.incidentID }?.reviewTime)
                     HStack {
                         Label("实时监控", systemImage: "waveform.path.ecg")
                             .font(.headline)
