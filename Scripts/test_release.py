@@ -164,6 +164,61 @@ class ReleaseTests(unittest.TestCase):
             dist.export_file(self.folder / rel.PROOF, self.image)
         self.assertEqual(dist.sha256(self.image), self.digest)
 
+    def test_personal_release_rechecks_tag_image_and_warning_before_upload(self):
+        scripts = self.root / "Scripts"
+        scripts.mkdir()
+        for name in ["publish-personal.sh", "release-mode.sh", "distribution.py"]:
+            shutil.copy2(dist.ROOT / "Scripts" / name, scripts)
+        shutil.copy2(dist.ROOT / "Version.xcconfig", self.root)
+        (self.root / "docs").mkdir()
+        (self.root / "docs/release-notes.md").write_text("release notes")
+        folder = self.root / "verified"
+        (folder / "dmg-xcode").mkdir(parents=True)
+        image = folder / "dmg-xcode" / dist.DMG
+        image.write_bytes(b"tested")
+        proof = dict(version=dist.VERSION, build=dist.BUILD, bundle=dist.BUNDLE_ID, minimum=dist.MINIMUM,
+                     dmg=dist.DMG, archs=sorted(dist.ARCHS), sha256=dist.sha256(image))
+        for name in ["xcode.json", "direct.json"]:
+            (folder / name).write_text(json.dumps(proof))
+        (self.root / "git").write_text('#!/bin/bash\necho "$GITHUB_SHA"\n')
+        (self.root / "gh").write_text("""#!/bin/bash
+case "$1 $2" in
+  "api --paginate") echo "$EXISTING" ;;
+  "api repos/"*) echo "$REMOTE" ;;
+  "release create")
+    echo "$@" > invoked
+    while [[ $# -gt 0 ]]; do
+        if [[ "$1" == --notes-file ]]; then cat "$2" > notes; exit 0; fi
+        shift
+    done
+    exit 2 ;;
+  *) exit 2 ;;
+esac
+""")
+        for name in ("gh", "git"):
+            (self.root / name).chmod(0o700)
+        env = dict(PATH=f"{self.root}:" + os.environ["PATH"], GITHUB_REPOSITORY="dry/run",
+                   GITHUB_EVENT_NAME="push", GITHUB_REF_TYPE="tag", GITHUB_REF_NAME=dist.TAG,
+                   GITHUB_SHA="a" * 40, REMOTE="a" * 40, GH_HOST="invalid.invalid")
+        def publish(**changes):
+            return subprocess.run([scripts / "publish-personal.sh"], cwd=self.root, capture_output=True,
+                                  text=True, env=dict(env, **changes))
+        invoked = self.root / "invoked"
+        for changes in [dict(REMOTE="wrong"), dict(EXISTING=dist.TAG), dict(REQUIRE_NOTARIZATION="true"),
+                        dict(GITHUB_REF_TYPE="branch"), dict(GITHUB_REF_NAME="v0.0.0")]:
+            self.assertNotEqual(publish(**changes).returncode, 0)
+            self.assertFalse(invoked.exists())
+        image.write_bytes(b"modified")
+        self.assertNotEqual(publish().returncode, 0)
+        self.assertFalse(invoked.exists())
+        image.write_bytes(b"tested")
+        result = publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("临时签名，未公证", invoked.read_text())
+        self.assertIn("临时签名，未公证", (self.root / "notes").read_text())
+        self.assertIn(dist.DMG + ".sha256", invoked.read_text())
+        self.assertIn(dist.sha256(image), image.with_suffix(".dmg.sha256").read_text())
+
     def test_publish_only_exact_accepted_image_with_offline_cli(self):
         self.fake_candidate()
         proof = self.approve()

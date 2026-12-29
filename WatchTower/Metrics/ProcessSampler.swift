@@ -10,9 +10,11 @@ final class ProcessSampler {
         let id: String
         let name: String
         var path: String?
+        var processName: String?
     }
 
-    typealias Ranking = (memory: [ProcessMetric], cpu: [ProcessMetric], cpuState: SampleState)
+    typealias Ranking = (memory: [ProcessMetric], cpu: [ProcessMetric], cpuState: SampleState,
+                         all: [ProcessListEntry]?)
     private var previous: [pid_t: (started: UInt64, cpuTicks: UInt64)] = [:]
     typealias Identity = (id: String, name: String, path: String?)
     static let identityLimit = 1024
@@ -51,24 +53,47 @@ final class ProcessSampler {
     }()
 
     func sample(demand: SamplingDemand, elapsed: TimeInterval?) -> Ranking {
-        sample(pids: listPIDs(), demand: demand, elapsed: elapsed, read: readProcess)
+        sample(pids: listPIDs(), demand: demand, elapsed: elapsed, fallbackName: Self.shortName) {
+            readProcess($0, includeName: demand.allProcesses)
+        }
     }
 
     func sample(pids: [pid_t], demand: SamplingDemand, elapsed: TimeInterval?,
+                fallbackName: (pid_t) -> String? = { _ in nil },
                 read: (pid_t) -> Reading?) -> Ranking {
         var groups: [String: AggregatedProcess] = [:]
         var current: [pid_t: (started: UInt64, cpuTicks: UInt64)] = [:]
+        var all: [ProcessListEntry]? = demand.allProcesses ? [] : nil
+        all?.reserveCapacity(pids.count)
+        var unavailable = Set<pid_t>()
+        let needsRanking = demand.capture || demand.memoryRows > 0 || demand.cpuRows > 0
 
-        for pid in pids where pid > 0 && current[pid] == nil {
-            guard let row = read(pid) else { continue }
+        for pid in pids where pid >= 0 && current[pid] == nil {
+            guard pid > 0 || demand.allProcesses else { continue }
+            if demand.allProcesses && unavailable.contains(pid) { continue }
+            guard let row = read(pid) else {
+                // The OS can enumerate a PID without allowing its resource counters to be read.
+                guard demand.allProcesses else { continue }
+                unavailable.insert(pid)
+                all?.append(ProcessListEntry(pid: pid, started: nil,
+                    name: fallbackName(pid) ?? (pid == 0 ? "kernel_task" : "未知进程"),
+                    application: nil, memoryBytes: nil, cpuPercent: nil))
+                continue
+            }
             current[pid] = (row.started, row.cpuTicks)
-            var group = groups[row.id] ?? AggregatedProcess(id: row.id, name: row.name, path: row.path)
-            group.memoryBytes += row.memoryBytes
+            var cpu: Double?
             if let elapsed, elapsed > 0, let old = previous[pid],
                row.started == old.started, row.cpuTicks >= old.cpuTicks {
                 let seconds = Double(row.cpuTicks - old.cpuTicks) * Self.secondsPerTick
-                group.cpuPercent = (group.cpuPercent ?? 0) + seconds / elapsed * 100
+                cpu = seconds / elapsed * 100
             }
+            all?.append(ProcessListEntry(pid: pid, started: row.started,
+                name: row.processName ?? row.name, application: row.name,
+                memoryBytes: row.memoryBytes, cpuPercent: cpu))
+            guard needsRanking, pid > 0 else { continue }
+            var group = groups[row.id] ?? AggregatedProcess(id: row.id, name: row.name, path: row.path)
+            group.memoryBytes += row.memoryBytes
+            if let cpu { group.cpuPercent = (group.cpuPercent ?? 0) + cpu }
             groups[row.id] = group
         }
         previous = current
@@ -98,7 +123,7 @@ final class ProcessSampler {
             }, rows: demand.cpuRows) : []
         iconCache = visibleIcons
         let state: SampleState = current.isEmpty ? .unavailable : (cpu.isEmpty ? .collecting : .ready)
-        return (memory, cpu, state)
+        return (memory, cpu, state, all)
     }
 
     static func allPIDs(list: (UnsafeMutableRawPointer?, Int32) -> Int32 = proc_listallpids) -> [pid_t] {
@@ -125,15 +150,30 @@ final class ProcessSampler {
         return value
     }
 
-    private func readProcess(_ pid: pid_t) -> Reading? {
+    private static func string<T>(_ field: T) -> String? {
+        withUnsafeBytes(of: field) { bytes in
+            let name = bytes.prefix { $0 != 0 }
+            return name.isEmpty ? nil : String(decoding: name, as: UTF8.self)
+        }
+    }
+
+    private static func shortName(_ pid: pid_t) -> String? {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }
+        return string(info.pbsi_comm)
+    }
+
+    private func readProcess(_ pid: pid_t, includeName: Bool) -> Reading? {
         var info = proc_taskallinfo()
         let size = Int32(MemoryLayout<proc_taskallinfo>.stride)
         guard proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &info, size) == size else { return nil }
         let start = info.pbsd.pbi_start_tvsec * 1_000_000 + info.pbsd.pbi_start_tvusec
         let identity = identity(for: pid, started: start)
+        let processName = includeName ? Self.string(info.pbsd.pbi_name) ?? Self.string(info.pbsd.pbi_comm) : nil
         return Reading(started: start, cpuTicks: info.ptinfo.pti_total_user + info.ptinfo.pti_total_system,
                        memoryBytes: info.ptinfo.pti_resident_size, id: identity.id,
-                       name: identity.name, path: identity.path)
+                       name: identity.name, path: identity.path, processName: processName)
     }
 
     private static func resolveIdentity(_ pid: pid_t) -> (id: String, name: String, path: String?) {

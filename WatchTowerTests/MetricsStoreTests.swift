@@ -17,7 +17,9 @@ final class MetricsStoreTests: XCTestCase {
         let entered = expectation(description: "first clock read")
         let release = DispatchSemaphore(value: 0)
         let reads = Count()
-        let sampler = MetricsSampler {
+        // Coalescing depends on the clock, not the number of apps or IconServices on the runner.
+        let process = ProcessSampler(listPIDs: { [getpid()] }, resolve: { _ in ("self", "Self", nil) })
+        let sampler = MetricsSampler(processSampler: process) {
             let turn = reads.increment()
             if turn == 1 {
                 entered.fulfill()

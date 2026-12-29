@@ -49,10 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 @main
 struct WatchTowerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var processList = ProcessListState()
 
     var body: some Scene {
         WindowGroup("瞭望塔", id: "main", for: String.self) { value in
             MainWindowView(router: appDelegate.router, initialValue: value.wrappedValue)
+                .environmentObject(processList)
                 .environmentObject(appDelegate.metrics)
                 .environmentObject(appDelegate.settings)
         }
@@ -60,12 +62,21 @@ struct WatchTowerApp: App {
 
         MenuBarExtra {
             MenuBarPanelView(router: appDelegate.router)
+                .environmentObject(processList)
                 .environmentObject(appDelegate.metrics)
                 .environmentObject(appDelegate.settings)
         } label: {
             MenuBarLabel(settings: appDelegate.settings, metrics: appDelegate.metrics)
         }
         .menuBarExtraStyle(.window)
+
+        Window("全部进程", id: "processes") {
+            ProcessListView()
+                .environmentObject(processList)
+                .environmentObject(appDelegate.metrics)
+                .environmentObject(appDelegate.settings)
+        }
+        .defaultSize(width: 780, height: 560)
 
         Window("设置", id: "settings") {
             SettingsView()

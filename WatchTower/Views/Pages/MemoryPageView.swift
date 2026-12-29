@@ -37,19 +37,8 @@ struct MemoryPageView: View {
                 LegendRow(color: palette.availableMemory, title: "可用", value: ByteFormat.memory(snapshot.availableBytes))
             }
 
-            CardSection {
-                Text("进程")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                ForEach(Array(snapshot.topProcesses.prefix(processLimit))) { process in
-                    ProcessRowView(process: process)
-                }
-                if snapshot.topProcesses.isEmpty {
-                    Text(snapshot.processState.emptyRankingLabel)
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.secondaryText)
-                }
-            }
+            ProcessRankingCard(rows: snapshot.topProcesses.prefix(processLimit),
+                               state: snapshot.processState, showsCPU: false)
 
             CardSection {
                 KeyValueRow(title: "写入分页", value: ByteFormat.rate(snapshot.pageOutBytesPerSecond, state: snapshot.pagingState))

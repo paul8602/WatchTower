@@ -44,6 +44,47 @@ struct KeyValueRow: View {
     }
 }
 
+struct ProcessRankingCard: View {
+    @Environment(\.palette) private var palette
+    @Environment(\.openWindow) private var openWindow
+    @EnvironmentObject private var list: ProcessListState
+    let rows: ArraySlice<ProcessMetric>
+    let state: SampleState
+    let showsCPU: Bool
+
+    var body: some View {
+        CardSection {
+            HStack {
+                Text("进程")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                Spacer()
+                Button {
+                    list.showAll(byCPU: showsCPU)
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "processes")
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("查看全部进程")
+                        Image(systemName: "arrow.up.right.square")
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(palette.accent)
+                .buttonStyle(.plain)
+            }
+            if rows.isEmpty {
+                Text(state.emptyRankingLabel)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.secondaryText)
+            }
+            ForEach(rows) { process in
+                ProcessRowView(process: process, showsCPU: showsCPU)
+            }
+        }
+    }
+}
+
 struct ProcessRowView: View {
     @Environment(\.palette) private var palette
 

@@ -26,7 +26,8 @@ final class MetricsTests: XCTestCase {
     func testSamplerUsesSingleClockReadingAndResetsAllRateBaselines() {
         var reads = 0
         let start = Date(timeIntervalSince1970: 1000)
-        let sampler = MetricsSampler {
+        let process = ProcessSampler(listPIDs: { [getpid()] }, resolve: { _ in ("self", "Self", nil) })
+        let sampler = MetricsSampler(processSampler: process) {
             defer { reads += 1 }
             return SampleTime(date: start.addingTimeInterval(Double(reads)), uptime: Double(reads))
         }

@@ -20,6 +20,43 @@ private final class TestMetricWindow: NSWindow {
 
 final class WindowObserverTests: XCTestCase {
     @MainActor
+    func testFullProcessListOnlyWhileItsWindowIsVisible() async {
+        _ = NSApplication.shared
+        let sampler = ProcessSampler(listPIDs: { [getpid()] }, resolve: { _ in ("self", "Self", nil) })
+        let store = MetricsStore(sampler: MetricsSampler(processSampler: sampler))
+        let window = TestMetricWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = MetricWindowObserver.ObserverView()
+        window.contentView = view
+        defer { window.contentView = nil; store.shutdown() }
+        store.updateConsumer(id: UUID(), tab: .memory, compact: true)
+        view.configure(store: store, consumer: .processList)
+        store.start(interval: 60)
+        func verify(_ visible: Bool) async {
+            let sampled = expectation(description: "current process list demand")
+            let token = store.$snapshot.dropFirst().sink { _ in sampled.fulfill() }
+            store.didWake()
+            await fulfillment(of: [sampled], timeout: 3)
+            token.cancel()
+            XCTAssertEqual(store.snapshot.allProcesses?.first?.pid, visible ? getpid() : nil)
+            XCTAssertEqual(store.snapshot.memory.topProcesses.count, 1)
+        }
+        await verify(true)
+        window.setMinimized(true)
+        await verify(false)
+        window.setMinimized(false)
+        await verify(true)
+        window.covered = true
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        await verify(false)
+        window.covered = false
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        await verify(true)
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+        await verify(false)
+    }
+
+    @MainActor
     func testMiniaturizeRestoreCoverAndClose() async {
         _ = NSApplication.shared
         let processes = ProcessSampler(listPIDs: { [getpid()] }, resolve: { _ in ("self", "Self", nil) })
@@ -30,7 +67,7 @@ final class WindowObserverTests: XCTestCase {
             let host = TestMetricWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
             host.isReleasedWhenClosed = false
             host.contentView = view
-            view.configure(store: store, tab: tab, compact: false)
+            view.configure(store: store, consumer: .page(tab, compact: false))
             return host
         }
         let one = window(.memory)

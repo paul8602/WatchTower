@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
-# Only an explicit manual request on the exact stable tag can use release credentials.
+# A version push publishes a clearly labelled personal build, never a signing job.
+if [[ "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF_TYPE:-}" == tag &&
+      "${GITHUB_REF_NAME:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    version=$(python3 "$(dirname "$0")/distribution.py" get MARKETING_VERSION)
+    [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "标签必须匹配 v$version" >&2; exit 1; }
+    if [[ "${REQUIRE_NOTARIZATION:-}" == true ]]; then echo test; else echo personal; fi
+    exit 0
+fi
 if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ]]; then
     echo test
     exit 0

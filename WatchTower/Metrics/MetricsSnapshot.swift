@@ -49,6 +49,22 @@ struct ProcessMetric: Identifiable, Hashable {
     }
 }
 
+/// One live OS process, before the summary groups helpers by application.
+struct ProcessListEntry: Identifiable {
+    struct ID: Hashable {
+        let pid: pid_t
+        let started: UInt64?
+    }
+    let pid: pid_t
+    let started: UInt64?
+    let name: String
+    let application: String?
+    let memoryBytes: UInt64?
+    let cpuPercent: Double?
+
+    var id: ID { ID(pid: pid, started: started) }
+}
+
 struct NetworkInterfaceMetric: Identifiable, Hashable {
     var id: String { name }
     let name: String
@@ -131,6 +147,8 @@ struct MetricsSnapshot {
     var network = NetworkSnapshot()
     var disk = DiskSnapshot()
     var gpu = GPUSnapshot()
+    // nil while the detail window is hidden or waiting for its first scan.
+    var allProcesses: [ProcessListEntry]?
 
     static let empty: MetricsSnapshot = {
         var result = MetricsSnapshot()

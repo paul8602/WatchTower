@@ -33,4 +33,7 @@ mkdir -p "$BUNDLE/Contents/MacOS"
     -Xlinker -bundle -o "$BUNDLE/Contents/MacOS/WatchTowerTests" \
     "$ROOT/$TEST_DIR"/**/*.swift
 "$DEV/usr/bin/xctest" "$BUNDLE" 2>&1 | tee "$OUT/result.log"
-grep -Eq 'Executed [1-9][0-9]* tests?' "$OUT/result.log" || { echo "没有检测到执行的测试" >&2; exit 1; }
+grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures?' "$OUT/result.log" &&
+    grep -q "Test Suite 'All tests' passed" "$OUT/result.log" &&
+    ! grep -Eq 'with [1-9][0-9]* failures?' "$OUT/result.log" ||
+    { echo "独立 XCTest 未执行或存在失败" >&2; exit 1; }

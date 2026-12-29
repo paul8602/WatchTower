@@ -70,8 +70,12 @@ final class MetricsStore: ObservableObject {
     }
 
     func updateConsumer(id: UUID, tab: MetricTab?, compact: Bool) {
+        updateConsumer(id: id, consumer: tab.map { .page($0, compact: compact) })
+    }
+
+    func updateConsumer(id: UUID, consumer: SamplingConsumer?) {
         let old = schedule.demand
-        guard schedule.update(id: id, tab: tab, compact: compact) else { return }
+        guard schedule.update(id: id, consumer: consumer) else { return }
         let next = schedule.demand
         if old.processes && !next.processes && captures.isEmpty {
             queue.async { [sampler] in sampler.pauseProcesses() }
@@ -81,7 +85,7 @@ final class MetricsStore: ObservableObject {
         }
         guard timer != nil else { return }
         configureTimer()
-        if tab != nil { requestSample() }
+        if consumer != nil { requestSample() }
     }
 
     /// A burst of events shares one ranking. After a pause CPU needs one more
@@ -170,6 +174,7 @@ final class MetricsStore: ObservableObject {
         capturing = false
         var visible = snapshot
         let demand = schedule.demand
+        if !demand.allProcesses { visible.allProcesses = nil }
         if demand.cpuRows == 0 {
             visible.cpu.topProcesses = []
             visible.cpu.processState = .collecting

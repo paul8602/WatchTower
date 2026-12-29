@@ -5,14 +5,23 @@ import SwiftUI
 /// Bind one stable subscription to the AppKit view hosting each metric page.
 struct MetricWindowObserver: NSViewRepresentable {
     let store: MetricsStore
-    let tab: MetricTab
-    let compact: Bool
+    let consumer: SamplingConsumer
     var navigation: WindowNavigation? = nil
+
+    init(store: MetricsStore, consumer: SamplingConsumer, navigation: WindowNavigation? = nil) {
+        self.store = store
+        self.consumer = consumer
+        self.navigation = navigation
+    }
+
+    init(store: MetricsStore, tab: MetricTab, compact: Bool, navigation: WindowNavigation? = nil) {
+        self.init(store: store, consumer: .page(tab, compact: compact), navigation: navigation)
+    }
 
     func makeNSView(context: Context) -> ObserverView { ObserverView() }
 
     func updateNSView(_ view: ObserverView, context: Context) {
-        view.configure(store: store, tab: tab, compact: compact, navigation: navigation)
+        view.configure(store: store, consumer: consumer, navigation: navigation)
     }
 
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) {
@@ -24,20 +33,18 @@ struct MetricWindowObserver: NSViewRepresentable {
         private weak var store: MetricsStore?
         private weak var navigation: WindowNavigation?
         private weak var registeredWindow: NSWindow?
-        private var tab: MetricTab = .memory
-        private var compact = false
+        private var consumer: SamplingConsumer?
 
-        func configure(store: MetricsStore, tab: MetricTab, compact: Bool, navigation: WindowNavigation? = nil) {
+        func configure(store: MetricsStore, consumer: SamplingConsumer, navigation: WindowNavigation? = nil) {
             if self.navigation !== navigation {
                 detachWindow()
                 self.navigation = navigation
                 registerWindow()
             }
-            guard self.store !== store || self.tab != tab || self.compact != compact else { return }
+            guard self.store !== store || self.consumer != consumer else { return }
             if self.store !== store { unregister() }
             self.store = store
-            self.tab = tab
-            self.compact = compact
+            self.consumer = consumer
             refresh()
         }
 
@@ -72,11 +79,11 @@ struct MetricWindowObserver: NSViewRepresentable {
                 unregister()
                 return
             }
-            store?.updateConsumer(id: id, tab: tab, compact: compact)
+            store?.updateConsumer(id: id, consumer: consumer)
         }
 
         @objc private func unregister() {
-            store?.updateConsumer(id: id, tab: nil, compact: compact)
+            store?.updateConsumer(id: id, consumer: nil)
         }
 
         private func registerWindow() {

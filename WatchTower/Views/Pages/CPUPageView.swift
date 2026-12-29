@@ -49,19 +49,8 @@ struct CPUPageView: View {
                 KeyValueRow(title: "热压力", value: snapshot.thermalState?.title ?? "未知")
             }
 
-            CardSection {
-                Text("进程")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                if snapshot.topProcesses.isEmpty {
-                    Text(snapshot.processState.emptyRankingLabel)
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.secondaryText)
-                }
-                ForEach(Array(snapshot.topProcesses.prefix(processLimit))) { process in
-                    ProcessRowView(process: process, showsCPU: true)
-                }
-            }
+            ProcessRankingCard(rows: snapshot.topProcesses.prefix(processLimit),
+                               state: snapshot.processState, showsCPU: true)
         }
     }
 

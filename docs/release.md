@@ -1,13 +1,19 @@
 # WatchTower 发布与回退
 
-当前验收结论见[第五阶段记录](phase-5-verification.md)。[发布说明](release-notes.md)供正式版使用，发布脚本会在末尾追加已验收的平台。生成候选包和公开发布是两次独立操作。
+[第五阶段记录](phase-5-verification.md)保留 1.1.0 的验收结果。自用版和公证版共用[发布说明](release-notes.md)。
+
+## 标签自动发布自用版
+
+推送与项目版本一致的稳定标签后，工作流验证两种处理器架构，分别构建并校验 Xcode 与直接编译的镜像。发布步骤只下载本次同一运行中已验证的 Xcode 镜像，对照构建清单、版本、远端标签和 SHA-256 后新建 GitHub Release。标题和正文标明临时签名、未公证。系统可能拒绝打开。版本不一致、摘要不一致、已有同名发布或任一步失败都会停止，不会覆盖已有资产。
+
+如需走下方的 Developer ID 正式流程，应在推送新标签前设置仓库变量 `REQUIRE_NOTARIZATION=true`，此时标签只触发验证。自用版本与公证版本使用不同的版本号和标签。
 
 ## 1　核对版本与测试
 
-1. 在 [Version.xcconfig](../Version.xcconfig) 更新三段式版本与递增构建号，同步更新说明稿与升级基线。应用标识应保持 `app.watchtower.mac`。当前测试版本为 `1.1.0`，构建号 `2`，对应标签 `v1.1.0`。不要移动已经分发的标签。
+1. 在 [Version.xcconfig](../Version.xcconfig) 更新三段式版本与递增构建号，同步更新说明稿与升级基线。应用标识应保持 `app.watchtower.mac`。当前测试版本为 `1.1.1`，构建号 `3`，对应标签 `v1.1.1`。不要移动已经分发的标签。
 2. 在已完成 Xcode 首次配置的 Mac 执行以下命令。对照目录必须尚不存在。故障排查可运行 `Scripts/test.sh`，它无法核实 Xcode 测试宿主。
 3. 检查 Xcode 和直接编译两个 JSON 中的版本、构建号、应用标识、架构、最低系统和文件名。二进制和 DMG 本身因打包工具不同可能有不同的摘要。
-4. 在版本与测试验证通过的提交上准备匹配标签。普通推送和拉取请求只能生成 `WatchTower-test`，没有发布写权限。不要把临时签名包提供给用户。
+4. 在版本与测试验证通过的提交上准备匹配标签。分支推送和拉取请求只能生成 `WatchTower-test`，没有发布写权限。不要把临时签名包提供给用户。
 
 ```bash
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -19,7 +25,7 @@ xcodebuild -project WatchTower.xcodeproj -scheme WatchTower -configuration Debug
 Scripts/verify-builds.sh build/compare
 ```
 
-[工作流](../.github/workflows/release.yml) 对 macOS 15 和 26 的 Apple 芯片与 Intel 运行共享测试方案。运行器清单参见 [GitHub 官方说明](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)。自动化检查不能替代下述安装验收。
+[工作流](../.github/workflows/release.yml) 在 macOS 15 的 Apple 芯片上以 Xcode 共享方案运行测试，在 Intel 虚拟机上用独立 XCTest 运行同一套测试，避免图形驱动在启动应用时崩溃。手动运行工作流时还会验证 macOS 26 的两种架构。运行器清单参见 [GitHub 官方说明](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)。自动化检查不能替代下述安装验收。
 
 ## 2　配置签名并生成候选
 
@@ -62,7 +68,7 @@ python3 Scripts/distribution.py dmg "$CANDIDATE/$dmg" --team "$APPLE_TEAM_ID"
 单机开发时可用下面的命令复测文件复制与偏好兼容。脚本仅操作临时目录，先逐文件比对未改动的安装副本，再对第二份副本分配随机应用标识并临时签名。它会依次打开并退出 5 个测试窗口。仅对自己的可信构建运行，不用于正式 Gatekeeper、登录项或通知权限验收。
 
 ```bash
-python3 Scripts/test-install.py build/local/dist/WatchTower-1.1.0.dmg /path/to/WatchTower-1.0.0.dmg
+python3 Scripts/test-install.py build/local/dist/WatchTower-1.1.1.dmg /path/to/WatchTower-1.0.0.dmg
 ```
 
 ## 4　发布已验收的同一份 DMG

@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
+      platforms: ${{ steps.resolve.outputs.platforms }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +41,7 @@ jobs:
       - id: resolve
         env:
           RELEASE_OPERATION: ${{ inputs.operation }}
+          REQUIRE_NOTARIZATION: ${{ vars.REQUIRE_NOTARIZATION }}
           INSTALL_ACCEPTED: ${{ inputs.install_accepted }}
         run: |
           mode=$(Scripts/release-mode.sh)
@@ -48,26 +50,37 @@ jobs:
             exit 1
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          # Manual verification and notarized distribution also exercise the newer OS.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'platforms=["macos-15","macos-15-intel","macos-26","macos-26-intel"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'platforms=["macos-15","macos-15-intel"]' >> "$GITHUB_OUTPUT"
+          fi
 
   verify:
     needs: route
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+        os: ${{ fromJSON(needs.route.outputs.platforms) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: Scripts/test-release.sh
-      - name: Verify shared scheme and nonempty XCTest run
+      - name: Run the shared XCTest suite (hostless on Intel VMs)
         shell: bash
         run: |
           set -eo pipefail
           sw_vers
           uname -m
           xcodebuild -version
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            DEVELOPER_DIR="$(xcode-select -p)" Scripts/test.sh 2>&1 | tee tests.log
+            exit 0
+          fi
           xcodebuild -project WatchTower.xcodeproj -scheme WatchTower \
             -configuration Debug -parallel-testing-enabled NO -derivedDataPath build/tests \
             -destination 'platform=macOS' CODE_SIGN_IDENTITY="-" test 2>&1 | tee tests.log
@@ -82,12 +95,13 @@ jobs:
   build:
     needs: [route, verify]
     if: needs.route.outputs.mode != 'publish'
-    runs-on: macos-26
+    runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: Scripts/verify-builds.sh
+      - run: DEVELOPER_DIR="$(xcode-select -p)" Scripts/verify-builds.sh
       - uses: actions/upload-artifact@v4
         with:
           name: WatchTower-test
@@ -95,6 +109,29 @@ jobs:
             build/compare/dmg-xcode/*.dmg
             build/compare/*.json
           if-no-files-found: error
+
+  personal:
+    needs: [route, build]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.route.outputs.mode == 'personal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: publish-${{ github.ref }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: WatchTower-test
+          path: verified
+      - name: Publish the verified ad hoc DMG with a notarization warning
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_NOTARIZATION: ${{ vars.REQUIRE_NOTARIZATION }}
+        run: Scripts/publish-personal.sh
 
   candidate:
     needs: [route, build]

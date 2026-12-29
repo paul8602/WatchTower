@@ -6,8 +6,9 @@ struct SamplingDemand: Equatable {
     var memoryRows = 0
     var volumes = false
     var capture = false
+    var allProcesses = false
 
-    var processes: Bool { cpuRows > 0 || memoryRows > 0 || capture }
+    var processes: Bool { cpuRows > 0 || memoryRows > 0 || capture || allProcesses }
 
     mutating func include(tab: MetricTab, compact: Bool) {
         let rows = compact ? 5 : 10
@@ -20,13 +21,13 @@ struct SamplingDemand: Equatable {
     }
 }
 
-struct SamplingSchedule {
-    private struct Consumer: Equatable {
-        let tab: MetricTab
-        let compact: Bool
-    }
+enum SamplingConsumer: Equatable {
+    case page(MetricTab, compact: Bool)
+    case processList
+}
 
-    private var consumers: [UUID: Consumer] = [:]
+struct SamplingSchedule {
+    private var consumers: [UUID: SamplingConsumer] = [:]
     private(set) var demand = SamplingDemand()
     var interval: TimeInterval = 1
     var isBackground: Bool { consumers.isEmpty }
@@ -34,11 +35,18 @@ struct SamplingSchedule {
 
     @discardableResult
     mutating func update(id: UUID, tab: MetricTab?, compact: Bool) -> Bool {
-        let next = tab.map { Consumer(tab: $0, compact: compact) }
+        update(id: id, consumer: tab.map { .page($0, compact: compact) })
+    }
+
+    @discardableResult
+    mutating func update(id: UUID, consumer next: SamplingConsumer?) -> Bool {
         guard consumers[id] != next else { return false }
         consumers[id] = next
         demand = consumers.values.reduce(into: SamplingDemand()) {
-            $0.include(tab: $1.tab, compact: $1.compact)
+            switch $1 {
+            case let .page(tab, compact): $0.include(tab: tab, compact: compact)
+            case .processList: $0.allProcesses = true
+            }
         }
         return true
     }
