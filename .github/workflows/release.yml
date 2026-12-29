@@ -92,17 +92,12 @@ jobs:
           path: tests.log
           if-no-files-found: error
 
-  build:
-    needs: [route, verify]
-    if: needs.route.outputs.mode != 'publish'
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: DEVELOPER_DIR="$(xcode-select -p)" Scripts/verify-builds.sh
+      # Reuse the tested ARM runner. Both release paths still require the full matrix.
+      - name: Build and verify both universal DMGs
+        if: matrix.os == 'macos-15' && needs.route.outputs.mode != 'publish'
+        run: DEVELOPER_DIR="$(xcode-select -p)" Scripts/verify-builds.sh
       - uses: actions/upload-artifact@v4
+        if: matrix.os == 'macos-15' && needs.route.outputs.mode != 'publish'
         with:
           name: WatchTower-test
           path: |
@@ -111,7 +106,7 @@ jobs:
           if-no-files-found: error
 
   personal:
-    needs: [route, build]
+    needs: [route, verify]
     if: github.event_name == 'push' && github.ref_type == 'tag' && needs.route.outputs.mode == 'personal'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -134,7 +129,7 @@ jobs:
         run: Scripts/publish-personal.sh
 
   candidate:
-    needs: [route, build]
+    needs: [route, verify]
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'candidate' && needs.route.outputs.mode == 'candidate'
     runs-on: macos-26
     environment: signing
