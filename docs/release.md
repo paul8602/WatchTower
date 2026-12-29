@@ -13,7 +13,7 @@
 1. 在 [Version.xcconfig](../Version.xcconfig) 更新三段式版本与递增构建号，同步更新说明稿与升级基线。应用标识应保持 `app.watchtower.mac`。当前测试版本为 `1.1.1`，构建号 `3`，对应标签 `v1.1.1`。不要移动已经分发的标签。
 2. 在已完成 Xcode 首次配置的 Mac 执行以下命令。对照目录必须尚不存在。故障排查可运行 `Scripts/test.sh`，它无法核实 Xcode 测试宿主。
 3. 检查 Xcode 和直接编译两个 JSON 中的版本、构建号、应用标识、架构、最低系统和文件名。二进制和 DMG 本身因打包工具不同可能有不同的摘要。
-4. 在版本与测试验证通过的提交上准备匹配标签。分支推送和拉取请求只能生成 `WatchTower-test`，没有发布写权限。不要把临时签名包提供给用户。
+4. 在版本与测试验证通过的提交上准备匹配标签。分支推送和拉取请求只能生成 `WatchTower-test`，没有发布写权限。临时签名包仅供自用，不能作为公证版分发。
 
 ```bash
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -26,6 +26,8 @@ Scripts/verify-builds.sh build/compare
 ```
 
 [工作流](../.github/workflows/release.yml) 在 macOS 15 的 Apple 芯片上以 Xcode 共享方案运行测试，在 Intel 虚拟机上用独立 XCTest 运行同一套测试，避免图形驱动在启动应用时崩溃。手动运行工作流时还会验证 macOS 26 的两种架构。运行器清单参见 [GitHub 官方说明](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)。自动化检查不能替代下述安装验收。
+
+为减少 Apple 芯片运行器排队，推送到 `main` 或自用版标签时，工作流会检查最近 10 次主分支推送。只有同一提交或祖先提交在 24 小时内通过 Apple 芯片测试，且源码、资源、工程、版本、脚本和测试步骤均一致时，才会[复用测试结果](../.github/verified-arm.py)，原任务链接记在 `route` 日志里。无法确认时重新测试。Intel 任务每次都重新测试并构建两份通用镜像，不复用安装包。拉取请求和手动运行始终重新测试全部所选平台。
 
 ## 2　配置签名并生成候选
 

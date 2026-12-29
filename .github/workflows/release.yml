@@ -31,6 +31,9 @@ permissions:
 jobs:
   route:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
       platforms: ${{ steps.resolve.outputs.platforms }}
@@ -38,8 +41,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - id: resolve
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_OPERATION: ${{ inputs.operation }}
           REQUIRE_NOTARIZATION: ${{ vars.REQUIRE_NOTARIZATION }}
           INSTALL_ACCEPTED: ${{ inputs.install_accepted }}
@@ -53,6 +58,9 @@ jobs:
           # Manual verification and notarized distribution also exercise the newer OS.
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo 'platforms=["macos-15","macos-15-intel","macos-26","macos-26-intel"]' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push && ( "$GITHUB_REF" == refs/heads/main || "$mode" == personal ) ]] &&
+               python3 .github/verified-arm.py; then
+            echo 'platforms=["macos-15-intel"]' >> "$GITHUB_OUTPUT"
           else
             echo 'platforms=["macos-15","macos-15-intel"]' >> "$GITHUB_OUTPUT"
           fi
@@ -64,7 +72,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.route.outputs.platforms) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,12 +100,12 @@ jobs:
           path: tests.log
           if-no-files-found: error
 
-      # Reuse the tested ARM runner. Both release paths still require the full matrix.
+      # Intel can cross-compile both slices even when ARM runners are saturated.
       - name: Build and verify both universal DMGs
-        if: matrix.os == 'macos-15' && needs.route.outputs.mode != 'publish'
+        if: matrix.os == 'macos-15-intel' && needs.route.outputs.mode != 'publish'
         run: DEVELOPER_DIR="$(xcode-select -p)" Scripts/verify-builds.sh
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'macos-15' && needs.route.outputs.mode != 'publish'
+        if: matrix.os == 'macos-15-intel' && needs.route.outputs.mode != 'publish'
         with:
           name: WatchTower-test
           path: |
