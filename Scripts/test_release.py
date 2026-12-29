@@ -180,11 +180,22 @@ class ReleaseTests(unittest.TestCase):
                      dmg=dist.DMG, archs=sorted(dist.ARCHS), sha256=dist.sha256(image))
         for name in ["xcode.json", "direct.json"]:
             (folder / name).write_text(json.dumps(proof))
-        (self.root / "git").write_text('#!/bin/bash\necho "$GITHUB_SHA"\n')
+        # checkout can replace a local annotated tag with a direct ref to the commit.
+        (self.root / "git").write_text("""#!/bin/bash
+case "$2" in
+  HEAD) echo "$GITHUB_SHA" ;;
+  "refs/tags/$GITHUB_REF_NAME^{commit}") echo "${LOCAL_COMMIT:-$GITHUB_SHA}" ;;
+  "refs/tags/$GITHUB_REF_NAME") echo "$GITHUB_SHA" ;;
+  *) exit 2 ;;
+esac
+""")
         (self.root / "gh").write_text("""#!/bin/bash
 case "$1 $2" in
   "api --paginate") echo "$EXISTING" ;;
-  "api repos/"*) echo "$REMOTE" ;;
+  "api repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME")
+    [[ "$3" == "--jq" && "$4" == ".sha" ]] || exit 2
+    echo "$REMOTE" ;;
+  "api repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME") echo "$TAG_OBJECT" ;;
   "release create")
     echo "$@" > invoked
     while [[ $# -gt 0 ]]; do
@@ -199,12 +210,13 @@ esac
             (self.root / name).chmod(0o700)
         env = dict(PATH=f"{self.root}:" + os.environ["PATH"], GITHUB_REPOSITORY="dry/run",
                    GITHUB_EVENT_NAME="push", GITHUB_REF_TYPE="tag", GITHUB_REF_NAME=dist.TAG,
-                   GITHUB_SHA="a" * 40, REMOTE="a" * 40, GH_HOST="invalid.invalid")
+                   GITHUB_SHA="a" * 40, REMOTE="a" * 40, TAG_OBJECT="b" * 40, GH_HOST="invalid.invalid")
         def publish(**changes):
             return subprocess.run([scripts / "publish-personal.sh"], cwd=self.root, capture_output=True,
                                   text=True, env=dict(env, **changes))
         invoked = self.root / "invoked"
-        for changes in [dict(REMOTE="wrong"), dict(EXISTING=dist.TAG), dict(REQUIRE_NOTARIZATION="true"),
+        for changes in [dict(REMOTE="c" * 40), dict(LOCAL_COMMIT="c" * 40),
+                        dict(EXISTING=dist.TAG), dict(REQUIRE_NOTARIZATION="true"),
                         dict(GITHUB_REF_TYPE="branch"), dict(GITHUB_REF_NAME="v0.0.0")]:
             self.assertNotEqual(publish(**changes).returncode, 0)
             self.assertFalse(invoked.exists())
@@ -218,6 +230,9 @@ esac
         self.assertIn("临时签名，未公证", (self.root / "notes").read_text())
         self.assertIn(dist.DMG + ".sha256", invoked.read_text())
         self.assertIn(dist.sha256(image), image.with_suffix(".dmg.sha256").read_text())
+        image.with_suffix(".dmg.sha256").unlink()
+        result = publish(TAG_OBJECT=env["GITHUB_SHA"])
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_publish_only_exact_accepted_image_with_offline_cli(self):
         self.fake_candidate()

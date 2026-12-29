@@ -115,7 +115,7 @@ WATCHTOWER_DIST_DIR="$PWD/build/local/dist" ./Scripts/package-dmg.sh build/local
 
 `Scripts/verify-builds.sh` 使用 Xcode 和 Swift 分别打包，校验实际架构、最低系统、版本、签名完整性与镜像内文件。测试构建和正式候选使用不同的产物目录。
 
-推送分支、拉取请求和非稳定标签只触发测试构建。推送与版本文件一致的稳定标签（如 `v1.1.1`）会在双架构测试及打包验证通过后自动创建 GitHub Release，附上 DMG 和 SHA-256 文件。**自动发布的是临时签名、未经 Apple 公证的自用版**，macOS 可能阻止打开。
+推送分支、拉取请求和非稳定标签只触发测试构建。推送与版本文件一致的稳定标签（如 `v1.1.2`）会在双架构测试及打包验证通过后自动创建 GitHub Release，附上 DMG 和 SHA-256 文件。**自动发布的是临时签名、未经 Apple 公证的自用版**，macOS 可能阻止打开。
 
 需要公证版时，在推送该版本的标签前将仓库变量 `REQUIRE_NOTARIZATION` 设为 `true`，关闭自动发布。正式分发需在 `Verify and package` 中手动选择匹配版本的标签。先用 `candidate` 完成 Developer ID 签名与公证。下载候选包，按架构完成全新安装、升级、权限和回退验收。最后用 `publish` 复验并发布同一 SHA-256 的文件。签名或公证失败会停止，不会改发临时签名包。
 

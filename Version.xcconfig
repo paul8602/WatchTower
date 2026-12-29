@@ -1,6 +1,6 @@
 // Shared by Xcode, the direct Swift build, and both packaging paths.
-MARKETING_VERSION = 1.1.1
-CURRENT_PROJECT_VERSION = 3
+MARKETING_VERSION = 1.1.2
+CURRENT_PROJECT_VERSION = 4
 MACOSX_DEPLOYMENT_TARGET = 14.0
 WATCHTOWER_ARCHS = arm64 x86_64
 WATCHTOWER_BUNDLE_ID = app.watchtower.mac

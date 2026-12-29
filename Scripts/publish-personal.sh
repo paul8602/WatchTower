@@ -5,8 +5,9 @@ cd "$(dirname "$0")/.."
 [[ "$(Scripts/release-mode.sh)" == personal ]] || exit 1
 tag="$GITHUB_REF_NAME"
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]] || exit 1
-remote=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
-[[ "$remote" == "$(git rev-parse "refs/tags/$tag")" ]] || { echo "远端标签已变动" >&2; exit 1; }
+# checkout may flatten annotated tags. Compare the commit, never the tag object ID.
+remote=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq '.sha')
+[[ "$remote" == "$GITHUB_SHA" ]] || { echo "远端标签指向了其他提交" >&2; exit 1; }
 existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
 if grep -Fxq "$tag" <<< "$existing"; then
     echo "该版本已存在，拒绝覆盖" >&2

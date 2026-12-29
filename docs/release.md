@@ -10,7 +10,7 @@
 
 ## 1　核对版本与测试
 
-1. 在 [Version.xcconfig](../Version.xcconfig) 更新三段式版本与递增构建号，同步更新说明稿与升级基线。应用标识应保持 `app.watchtower.mac`。当前测试版本为 `1.1.1`，构建号 `3`，对应标签 `v1.1.1`。不要移动已经分发的标签。
+1. 在 [Version.xcconfig](../Version.xcconfig) 更新三段式版本与递增构建号，同步更新说明稿与升级基线。应用标识应保持 `app.watchtower.mac`。当前测试版本为 `1.1.2`，构建号 `4`，对应标签 `v1.1.2`。不要移动已经分发的标签。
 2. 在已完成 Xcode 首次配置的 Mac 执行以下命令。对照目录必须尚不存在。故障排查可运行 `Scripts/test.sh`，它无法核实 Xcode 测试宿主。
 3. 检查 Xcode 和直接编译两个 JSON 中的版本、构建号、应用标识、架构、最低系统和文件名。二进制和 DMG 本身因打包工具不同可能有不同的摘要。
 4. 在版本与测试验证通过的提交上准备匹配标签。分支推送和拉取请求只能生成 `WatchTower-test`，没有发布写权限。临时签名包仅供自用，不能作为公证版分发。
@@ -70,7 +70,7 @@ python3 Scripts/distribution.py dmg "$CANDIDATE/$dmg" --team "$APPLE_TEAM_ID"
 单机开发时可用下面的命令复测文件复制与偏好兼容。脚本仅操作临时目录，先逐文件比对未改动的安装副本，再对第二份副本分配随机应用标识并临时签名。它会依次打开并退出 5 个测试窗口。仅对自己的可信构建运行，不用于正式 Gatekeeper、登录项或通知权限验收。
 
 ```bash
-python3 Scripts/test-install.py build/local/dist/WatchTower-1.1.1.dmg /path/to/WatchTower-1.0.0.dmg
+python3 Scripts/test-install.py build/local/dist/WatchTower-1.1.2.dmg /path/to/WatchTower-1.0.0.dmg
 ```
 
 ## 4　发布已验收的同一份 DMG

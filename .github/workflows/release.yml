@@ -227,8 +227,9 @@ jobs:
           RELEASE_OPERATION: ${{ inputs.operation }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          remote=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.sha')
-          [[ "$remote" == "$(git rev-parse "refs/tags/$GITHUB_REF_NAME")" ]] || exit 1
+          remote=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq '.sha')
+          [[ "$remote" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" &&
+             "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" == "$GITHUB_SHA" ]] || exit 1
           Scripts/publish.sh
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('approval.json') != ''
